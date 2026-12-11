@@ -4,8 +4,15 @@ Read [Before you start](before-you-start.md) first. This takes about ten minutes
 
 ## 1. Install Docker Desktop
 
-Download it from [docker.com](https://www.docker.com/products/docker-desktop/), run the installer and
-start it. On Windows, accept the offer to use WSL 2. Wait until Docker Desktop says the engine is running.
+Download it from [docker.com](https://www.docker.com/products/docker-desktop/) and install it:
+
+- **Windows:** run the installer, accept the offer to use WSL 2, then start Docker Desktop.
+- **Mac:** pick the download for your Mac's chip (Apple or Intel; **About This Mac** in the Apple menu shows
+  which), open the downloaded file, drag **Docker** into **Applications**, then open Docker from Applications.
+
+The first time it starts, accept the terms. A Mac then offers the recommended settings: choose them and enter
+your Mac's password. You can skip signing in to a Docker account. Wait until Docker Desktop says the engine
+is running.
 
 The computer has to stay on (and Docker Desktop running) for Curator's nightly run. In Docker Desktop's
 settings, turn on **Start Docker Desktop when you sign in**. If the computer is asleep at the run time,
