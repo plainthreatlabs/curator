@@ -222,7 +222,7 @@ class Steps(unittest.TestCase):
         self.w.arr({"radarr_url": "http://radarr.example.com:7878", "radarr_key": "rk"})
         self.assertEqual(self.w.skip("arr"), "folders")                       # Radarr stays, so its folders are still asked
         self.assertEqual(self.w.v["RADARR_KEY"], "rk")
-        self.w.options({"tz": "Europe/Berlin", "password": "long enough"})
+        self.w.options({"tz": "Europe/Berlin", "password": "long enough", "password2": "long enough"})
         self.w.skip("options")
         self.assertEqual((self.w.v["TZ"], self.w.v["PAGE_PASSWORD"]), ("Europe/Berlin", "long enough"))
         # a setting from the environment that the page wouldn't take isn't saved by a skip either
@@ -396,14 +396,15 @@ class Steps(unittest.TestCase):
 
     def test_options_step(self):
         self.server("plex")
-        for bad in ({"tz": "Mars/Olympus"}, {"run_at": "25:00"}, {"run_at": "soon"}, {"password": "short"},
+        for bad in ({"tz": "Mars/Olympus"}, {"run_at": "25:00"}, {"run_at": "soon"}, {"password": "nine-char", "password2": "nine-char"},
+                    {"password": "long enough", "password2": "long enougH"},         # the two boxes differ
                     {"tautulli_url": "tautulli.example.com:8181"}):                 # an address without a key
             with self.assertRaises(fr.Problem):
                 self.w.options(bad)
         self.assertEqual(self.w.options({}), "advanced")                              # everything left as it is
         self.assertEqual((self.w.v["TZ"], self.w.v["RUN_AT"], self.w.v["PARENT_NOTES"]), ("UTC", "02:15", "0"))
         self.assertNotIn("PAGE_PASSWORD", self.w.v)
-        self.w.options({"tz": "Europe/Berlin", "run_at": "3:05", "password": "long enough", "notes": "1", "tmdb": " t1 ",
+        self.w.options({"tz": "Europe/Berlin", "run_at": "3:05", "password": "long enough", "password2": "long enough", "notes": "1", "tmdb": " t1 ",
                         "tautulli_url": "tautulli.example.com:8181", "tautulli_key": "tk"})
         self.assertEqual((self.w.v["TZ"], self.w.v["RUN_AT"], self.w.v["PAGE_PASSWORD"], self.w.v["PARENT_NOTES"]),
                          ("Europe/Berlin", "03:05", "long enough", "1"))
@@ -413,7 +414,7 @@ class Steps(unittest.TestCase):
         self.assertEqual((self.w.v["PAGE_PASSWORD"], self.w.v["TMDB_KEY"], self.w.v["TAUTULLI_KEY"]), ("long enough", "t1", "tk"))
         self.assertEqual(self.asked[-1], ("tautulli", "http://tautulli.example.com:8181", "tk"))
         # ticked away, or the address emptied
-        self.w.options({"password_off": "1", "tmdb_off": "1"})
+        self.w.options({"password_off": "1", "password": "abc", "tmdb_off": "1"})     # stray text in a box: still removed
         self.assertNotIn("PAGE_PASSWORD", self.w.v)
         self.assertEqual((self.w.v["TMDB_KEY"], self.w.v["TAUTULLI_URL"], self.w.v["TAUTULLI_KEY"]), ("", "", ""))
 
@@ -513,7 +514,7 @@ class Steps(unittest.TestCase):
         self.w.arr({"radarr_url": "http://radarr.example.com:7878", "radarr_key": "rk"})
         self.w.folders({"MOVIES_ROOT": "/movies", "KIDS_MOVIES_ROOT": "/movies-kids"})
         self.w.claude({"budget": "1"})
-        self.w.options({"password": "long enough"})
+        self.w.options({"password": "long enough", "password2": "long enough"})
         self.w.advanced({"MATCH_FIX": "preview", "LOGO_CHECK": "preview"})
         self.w.save()
 
@@ -539,7 +540,7 @@ class Steps(unittest.TestCase):
         self.server("plex")
         self.w.arr({"radarr_url": "http://radarr.example.com:7878", "radarr_key": "secret-radarr"})
         self.w.claude({"key": "secret-claude", "budget": "1"})
-        self.w.options({"password": "secret-password", "tmdb": "secret-tmdb", "tautulli_url": "http://t.example.com",
+        self.w.options({"password": "secret-password", "password2": "secret-password", "tmdb": "secret-tmdb", "tautulli_url": "http://t.example.com",
                         "tautulli_key": "secret-tautulli"})
         self.w.v["PLEX_TOKEN"] = "secret-server"
         self.w.env = {"PAGE_PASSWORD": "secret-env"}
@@ -629,6 +630,9 @@ class TheFlow(Steps):
         p = Page("/settings")
         flow.get(p)
         self.assertIn("Save and restart Curator", p.sent[1])                # opens on the overview, no code needed
+        p = Page()
+        flow.post(p, "/settings/options", {"run_at": "25:00", "password": "a new one!", "password2": "a new one!"})
+        self.assertIn("Type the password again", p.sent[1])                # the boxes come back empty: it says so
         p = Page()
         flow.post(p, "/settings/options", {"run_at": "04:30", "tz": "UTC"})
         self.assertEqual(p.sent[2]["Location"], "/settings?step=review")    # straight back to the overview

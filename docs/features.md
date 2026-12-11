@@ -22,7 +22,7 @@ read [Going live](going-live.md) for the preview switches.
 Settings live in one of two places.
 
 **On the Settings page.** If you used the setup page, everything it asked is changed there: open Curator's
-page and follow **Settings** at the top right. Click a step, change the answer, save. Curator restarts by
+page and open **Settings** at the top. Click **Change** beside an answer, change it, save. Curator restarts by
 itself. What the page saved wins over the same setting anywhere else, so change those here and nowhere
 else.
 
@@ -281,8 +281,8 @@ folder.
 
 ## Running a command
 
-Several sections above say "run it now". The easy way is the **Tools** page: open Curator's page, follow
-**Tools** at the top right and press the button. One job runs at a time, and the page shows the log while
+Several sections above say "run it now". The easy way is the **Tools** page: open Curator's page, open
+**Tools** at the top and press the button. One job runs at a time, and the page shows the log while
 it runs.
 
 <img src="images/tools.png" width="560" alt="The Tools page: a button for each command, and the recent log">

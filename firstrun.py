@@ -89,6 +89,10 @@ GUIDES = {
     **{f"ages-{k}": ("docs/age-groups.md", k) for k in KINDS},
     **{f"child-{k}": ("docs/child-accounts.md", k) for k in KINDS},
 }
+GUIDE_TEXT = {"password": "About the page login", "notes": "About parent tips", "ages": "About age groups",
+              "tautulli": "About Most Watched", "MATCH_FIX": "About the match check", "LOGO_CHECK": "About the logo check",
+              "AGE_LABELS": "Turning age labels on", "SWEEP_MINUTES": "About the leak sweep",
+              "WATCH_DAYS": "About Most Watched"}
 # The server's own help pages, for the hints that depend on the server that was picked. Where a server has no
 # page of its own for something, the hint's words have to do.
 HELP = {
@@ -104,10 +108,11 @@ def link(url, text):
     return f' <a class="doc" href="{esc(url)}" target="_blank" rel="noopener noreferrer">{esc(text)}</a>'
 
 
-def guide(key, text="More"):
-    """A link to the guide for one step or setting, to put after its hint."""
+def guide(key, text=""):
+    """A link to the guide for one step or setting, to put after its hint. Each link says where it goes (a screen
+    reader lists links by their words), so a setting without its own words gets them from GUIDE_TEXT."""
     page, anchor = GUIDES[key]
-    return link(f'{DOCS}{page}{"#" + anchor if anchor else ""}', text)
+    return link(f'{DOCS}{page}{"#" + anchor if anchor else ""}', text or GUIDE_TEXT.get(key, "Guide"))
 
 
 def helplink(kind, what, text):
@@ -396,6 +401,7 @@ class Wizard:
         self.data_dir, self.model = data_dir, model
         self.env = env or {}    # the settings Curator runs with now: what a field shows before it is answered
         self.settings = settings            # the Settings page of a running Curator, not the first setup
+        self.menu = ""          # Curator's row of page links above a Settings page (Flow sets it)
         self.home, self.prefix = ("/settings", "/settings") if settings else ("/", "/setup")
         self.v = {}             # the settings that will be saved
         self.kind = ""
@@ -585,9 +591,11 @@ class Wizard:
         at = re.fullmatch(r"(\d{1,2}):(\d{2})", form.get("run_at", "").strip() or "02:15")
         if not at or int(at[1]) > 23 or int(at[2]) > 59:
             raise Problem("The run time is hours and minutes on the 24-hour clock, like 02:15.")
-        password = form.get("password", "")
-        if password and len(password) < 8:
-            raise Problem("Make the page password at least 8 characters long.")
+        password = "" if form.get("password_off") else form.get("password", "")     # removing it: the boxes don't count
+        if password and len(password) < 10:
+            raise Problem("Make the page password at least 10 characters long.")
+        if not form.get("password_off") and password != form.get("password2", ""):
+            raise Problem("The two passwords differ. Type the same password in both boxes.")
         try:
             groups = age_groups(form.get("age_groups", ""))
         except ValueError as e:
@@ -691,10 +699,14 @@ form.s{background:#fff;border:1px solid #e4e2dc;border-radius:8px;padding:20px 2
 .f.t>span{display:inline;font-weight:500}.f.t input{margin-right:6px}
 .f input[type=text][list]{appearance:none}
 h3.g{font-size:15px;margin:22px 0 12px;padding-top:16px;border-top:1px solid #eeece6}
-.steps{color:#6b6a64;font-size:13.5px;margin:0 0 16px}.steps b{color:#1c1c1a}.steps a{color:inherit}
+.nav.steps{margin:0 0 8px;gap:2px}.nav.steps a,.nav.steps span{font-size:13.5px;padding:5px 10px}
+.nav.steps span{color:#6b6a64}.nav.steps a[aria-current]{background:#ebe9e3;color:#1c1c1a;font-weight:600}
+.hint.lead{margin:0 0 16px}ul.sum+.hint.lead{margin-top:14px}.hint+.go{margin-top:16px}
+.f>span .n{color:#6b6a64;font-weight:400}form.s legend{font-size:inherit;margin:0 0 4px}
 .go{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:4px}
 .go button{padding:10px 18px;font-size:15px}
-ul.sum{list-style:none;padding:0;margin:0}ul.sum li{padding:8px 0;border-top:1px solid #eeece6}
+ul.sum{list-style:none;padding:0;margin:0}ul.sum li{padding:8px 0;border-top:1px solid #eeece6;display:flex;justify-content:space-between;gap:12px;
+  align-items:baseline}ul.sum li>div{min-width:0;overflow-wrap:anywhere}ul.sum a{font-size:14px;flex:none;color:inherit}
 ul.sum li:first-child{border-top:0}ul.sum span{color:#6b6a64;display:block;font-size:13px}
 h3{font-size:15px;margin:26px 0 2px;padding-top:14px;border-top:1px solid #eeece6}
 .dg{text-align:right;font-size:13.5px;margin:-8px 0 8px}a.doc{color:inherit;white-space:nowrap}
@@ -711,9 +723,12 @@ CSS += "".join(f"form.s:has(select[name=llm_service] option[value={k}]:checked) 
 CSS += ".j .pick label{font-weight:400;padding:7px 12px}"
 
 
-def field(label, name, value="", hint="", kind="text", placeholder="", more=""):
+def field(label, name, value="", hint="", kind="text", placeholder="", more="", keep=False):
+    """`keep`: a secret is saved already, so the box starts empty and leaving it so keeps the saved one. The label
+    says so, where a placeholder would go when the box is typed in."""
     auto = "new-password" if kind == "password" else "off"      # keeps a browser from filling in its own
-    return (f'<label class="f"><span>{esc(label)}</span><input type="{kind}" name="{name}" value="{esc(value)}" '
+    note = ' <span class="n">(saved; leave empty to keep it)</span>' if keep else ""
+    return (f'<label class="f"><span>{esc(label)}{note}</span><input type="{kind}" name="{name}" value="{esc(value)}" '
             f'placeholder="{esc(placeholder)}" autocomplete="{auto}" autocapitalize="off" spellcheck="false"{more}>'
             + (f"<small>{hint}</small>" if hint else "") + "</label>")
 
@@ -743,21 +758,24 @@ def title(w):
 
 def form_page(w, step, inner, button, error="", extra=""):
     shown = [s for s in STEPS if s != "folders" or w.roots]
-    trail = " &nbsp;›&nbsp; ".join(
-        f"<b>{esc(TITLES[s])}</b>" if s == step
-        else f'<a href="{w.home}?step={s}">{esc(TITLES[s])}</a>' if s in w.done or (s == "review" and w.ready_to_save())
-        else esc(TITLES[s]) for s in shown)
+    # The steps as a row of links with the one on screen marked; a step not reached yet is plain text.
+    trail = '<nav class="nav steps" aria-label="Steps">' + "".join(
+        f'<a href="{w.home}?step={s}"{CURRENT_STEP if s == step else ""}>{esc(TITLES[s])}</a>'
+        if s == step or s in w.done or (s == "review" and w.ready_to_save())
+        else f"<span>{esc(TITLES[s])}</span>" for s in shown) + "</nav>"
     if step in SKIPS and not w.settings:    # on the Settings page the line of steps at the top does this
         extra += SKIP
-    if w.settings:
-        extra += '<a href="/">Back to the decide page</a>'
-    body = (f'<div class="steps">{trail}</div><div class="dg">{guide(step, "Guide to this step")}</div>'
+    body = (w.menu + trail + f'<div class="dg">{guide(step, "Guide to this step")}</div>'
             + ("" if writable(w.data_dir) else pk.banner(UNWRITABLE, "error"))
             + (pk.banner(error, "error") if error else "")
             + f'<form class="s" method="post" action="{w.prefix}/{step}">{inner}'
               f'<div class="go"><button class="primary">{esc(button)}</button>{extra}</div></form>')
-    sub = esc(TITLES[step]) if w.settings else f"Step {shown.index(step) + 1} of {len(shown)}: {esc(TITLES[step])}"
+    sub = (("Your settings" if step == "review" else esc(TITLES[step])) if w.settings
+           else f"Step {shown.index(step) + 1} of {len(shown)}: {esc(TITLES[step])}")
     return pk.page(title(w), body, sub=sub, css=CSS, width=680)
+
+
+CURRENT_STEP = ' aria-current="step"'
 
 
 def render(w, step, error="", form=None):
@@ -767,22 +785,21 @@ def render(w, step, error="", form=None):
         prefix, secret = (KINDS[kind][1], KINDS[kind][2]) if kind in KINDS else ("", "")
         url = form.get("url", w.v.get(f"{prefix}_URL", ""))
         have = bool(prefix and w.v.get(f"{prefix}_{secret}"))
-        inner = ('<div class="f"><span>Which media server do you use?</span></div><div class="pick">'
+        inner = ('<fieldset><legend>Which media server do you use?</legend><div class="pick">'
                  + "".join(f'<label><input type="radio" name="kind" value="{k}"{" checked" if k == kind else ""}>'
-                           f'{c[0].name}</label>' for k, c in KINDS.items()) + "</div>"
-                 + field("Its address", "url", url, "As Curator's container reaches it, with the port. "
+                           f'{c[0].name}</label>' for k, c in KINDS.items()) + "</div></fieldset>"
+                 + field("Its address", "url", url, "The address Curator can reach it at, with the port. "
                          + " ".join(f'<span class="k k-{k}">{c[0].name} usually uses port {c[3]}.</span>' for k, c in KINDS.items())
                          + " Start it with <code>https://</code> if that is how you open it in a browser.",
                          placeholder="http://plex.example.com:32400")
-                 + field("Token or API key", "key", "", kind="password",
-                         placeholder="saved; leave empty to keep it" if have else "")
+                 + field("Token or API key", "key", "", kind="password", keep=have)
                  # one hint per server; the CSS (KIND_CSS) leaves only the picked server's on the page
                  + "".join(f'<div class="hint k k-{k}">{c[4]}{helplink(k, "key", c[0].name + " explains it")}</div>'
-                           for k, c in KINDS.items()) + "<br>")
+                           for k, c in KINDS.items()))
         return form_page(w, step, inner, "Test and continue", error)
     if step == "libraries":
         name = KINDS[w.kind][0].name
-        inner = (f'<div class="hint" style="margin:0 0 16px">Curator found these libraries in {name}. Say which is '
+        inner = (f'<div class="hint lead">Curator found these libraries in {name}. Say which is '
                  "which. The kids libraries have to exist already; if one is missing, add it in "
                  f"{name}, then press Look again.{helplink(w.kind, 'library', f'Adding a library in {name}')}"
                  f"{guide('layout', 'The folder layout')}</div>"
@@ -790,7 +807,7 @@ def render(w, step, error="", form=None):
         return form_page(w, step, inner, "Continue", error,
                          '<button name="again" value="1">Look again</button>')
     if step == "arr":
-        inner = ('<div class="hint" style="margin:0 0 16px">Optional. Radarr and Sonarr do the moving, so their '
+        inner = ('<div class="hint lead">Optional. Radarr and Sonarr do the moving, so their '
                  "records stay right. Without them Curator still decides and labels every title, and moves "
                  "nothing. Leave an address empty to skip it.</div>")
         for name, label, _, _, port in ARRS:
@@ -798,10 +815,10 @@ def render(w, step, error="", form=None):
             inner += (field(f"{label} address", f"{name}_url", form.get(f"{name}_url", w.v.get(f"{up}_URL", "")),
                             placeholder=f"http://{name}.example.com:{port}")
                       + field(f"{label} API key", f"{name}_key", "", f"In {label}: Settings, General, API Key.",
-                              "password", "saved; leave empty to keep it" if w.v.get(f"{up}_KEY") else ""))
+                              "password", keep=w.v.get(f"{up}_KEY")))
         return form_page(w, step, inner, "Test and continue", error)
     if step == "folders":
-        inner = ('<div class="hint" style="margin:0 0 16px">Curator moves a title between its main folder and its '
+        inner = ('<div class="hint lead">Curator moves a title between its main folder and its '
                  "kids folder when its kids decision changes. Give the folders as Radarr and Sonarr see them, and "
                  "keep each pair on the same disk so a move is a rename."
                  + (" In Plex the kids folder is usually <code>_Kids</code> inside the main folder." if w.kind == "plex"
@@ -826,16 +843,16 @@ def render(w, step, error="", form=None):
         def boxes(label, names, prefix, ticked, hint):
             # genres are compared without case, as Curator does
             on = {t.lower() for t in ticked}
-            return (f'<div class="f"><span>{esc(label)}</span><small>{hint}</small></div><div class="pick">'
+            return (f'<fieldset><legend>{esc(label)}</legend><small class="hint">{hint}</small><div class="pick">'
                     + "".join(f'<label><input type="checkbox" name="{prefix}{esc(n)}" value="1"'
-                              f'{" checked" if n.lower() in on else ""}>{esc(n)}</label>' for n in names) + "</div>")
+                              f'{" checked" if n.lower() in on else ""}>{esc(n)}</label>' for n in names) + "</div></fieldset>")
 
         def others(ticked, names):
             known = {n.lower() for n in names}
             return ", ".join(t for t in ticked if t.lower() not in known)
 
         simple = ('<input type="hidden" name="rules_boxes" value="1">'
-                  '<div class="hint" style="margin:0 0 16px">A title with a kids rating <b>and</b> a kids genre is for '
+                  '<div class="hint lead">A title with a kids rating <b>and</b> a kids genre is for '
                   "kids; one with neither is not. Nothing is sent anywhere. You can move to a model later in "
                   "Settings, and it then looks at these titles again. There are no parent tips and no logo check "
                   "without a model.</div>"
@@ -852,7 +869,7 @@ def render(w, step, error="", form=None):
         audience = field("Who are the children?", "audience", form.get("audience", w.v.get("AUDIENCE", "")),
                          "The one thing Claude (or the model) is told about them. Ages are enough.", placeholder="ages 3 and 6")
         # one hint per service; the CSS leaves only the picked one's on the page
-        hints = "".join(f'<div class="hint v v-{k}" style="margin:0 0 16px">{esc(s[4])} Make a key at'
+        hints = "".join(f'<div class="hint lead v v-{k}">{esc(s[4])} Make a key at'
                         f'{link(s[3], s[3].split("//")[1])}. If no model is named below, Curator uses '
                         f"<code>{esc(s[2])}</code>.</div>" for k, s in SERVICES.items() if s[1])
         model = ("<h3>A model</h3>"
@@ -868,11 +885,11 @@ def render(w, step, error="", form=None):
                          "As the service lists it. For a free service, leave it empty to use the one named above.",
                          placeholder="llama3.2:3b")
                  + field("Key", "llm_key", "", "Ollama and LM Studio don't need one.",
-                         "password", "saved; leave empty to keep it" if have_llm else ""))
+                         "password", keep=have_llm))
         claude = ("<h3>Claude</h3>"
                   + field("Anthropic API key", "key", "", "Optional for now: a preview run sends nothing to Claude. "
                           "Make a key just for Curator at console.anthropic.com and set a spend limit on it there.",
-                          "password", "saved; leave empty to keep it" if have else "")
+                          "password", keep=have)
                   + field("Monthly budget for Claude, in US dollars", "budget",
                           form.get("budget", w.v.get("MONTHLY_BUDGET_USD", "1.00")),
                           "Curator stops asking Claude for the month when this is reached. A library of a few "
@@ -890,11 +907,12 @@ def render(w, step, error="", form=None):
         have = bool(w.v.get("PAGE_PASSWORD"))
         zones = "".join(f'<option value="{esc(z)}">' for z in sorted(zoneinfo.available_timezones()))
         inner = (field("Password for Curator's page", "password", "",
-                       "Recommended. The page then asks for a login: user <code>"
+                       "Recommended. At least 10 characters. The page then asks for a login: user <code>"
                        + esc(w.val("PAGE_USER", "curator")) + "</code> and this password. Without one, the page "
                        "asks for a code from Curator's log, new each time it starts." + (" A password set in <code>.env</code> is in use; one "
                        "given here takes its place." if w.env.get("PAGE_PASSWORD") and not have else "") + guide("password"),
-                       "password", "saved; leave empty to keep it" if have else "at least 8 characters")
+                       "password", keep=have)
+                 + field("The password again", "password2", "", kind="password")
                  + (tick("Remove the saved password", "password_off", form.get("password_off")) if have else "")
                  + field("Time zone", "tz", form.get("tz", w.val("TZ", "UTC")), "For the run time and the times in "
                          "the log. Start typing a city.", placeholder="America/Chicago", more=' list="zones"')
@@ -915,18 +933,18 @@ def render(w, step, error="", form=None):
                  + field("TMDb API key", "tmdb", "", "Optional. Adds TMDb's keywords to what Claude is told about a "
                          "title, which makes its decisions better. Free at themoviedb.org: Settings, API, the "
                          "<b>API Key</b> (not the read access token).", "password",
-                         "saved; leave empty to keep it" if w.v.get("TMDB_KEY") else "")
+                         keep=w.v.get("TMDB_KEY"))
                  + (tick("Remove the saved TMDb key", "tmdb_off", form.get("tmdb_off")) if w.v.get("TMDB_KEY") else ""))
         if w.kind == "plex":
             inner += (field("Tautulli address", "tautulli_url", form.get("tautulli_url", w.v.get("TAUTULLI_URL", "")),
                             "Optional. With Tautulli, Curator keeps Most Watched collections in each library. "
                             "Leave empty to skip it." + guide("tautulli"), placeholder="http://tautulli.example.com:8181")
                       + field("Tautulli API key", "tautulli_key", "", "In Tautulli: Settings, Web Interface, API Key.",
-                              "password", "saved; leave empty to keep it" if w.v.get("TAUTULLI_KEY") else ""))
+                              "password", keep=w.v.get("TAUTULLI_KEY")))
         return form_page(w, step, inner, "Test and continue", error)
     if step == "advanced":
         plex = w.kind == "plex"
-        inner = ('<div class="hint" style="margin:0 0 16px">These work as they are. Press Continue to keep them.</div>')
+        inner = ('<div class="hint lead">These work as they are. Press Continue to keep them.</div>')
         inner += "".join(pick(label, key, CHECK_MODES, form.get(key, w.val(key, "preview")), hint + guide(key))
                          for key, label, hint in CHECKS)
         if w.val("AGE_GROUPS"):
@@ -945,37 +963,38 @@ def render(w, step, error="", form=None):
     # review
     name = KINDS[w.kind][0].name
     prefix = KINDS[w.kind][1]
-    rows = [(name, w.v.get(f"{prefix}_URL", "")),
-            ("Libraries", ", ".join(w.v.get(k, "") for k, _ in LIBS))]
+    # (what, its answer, the step that asks it): the Change link beside each answer opens that step
+    rows = [(name, w.v.get(f"{prefix}_URL", ""), "server"),
+            ("Libraries", ", ".join(w.v.get(k, "") for k, _ in LIBS), "libraries")]
     for arr_name, label, p, _, _ in ARRS:
         rows.append((label, f'{w.v[f"{arr_name.upper()}_URL"]}: {w.v.get(f"{p}_ROOT", "")} and {w.v.get(f"KIDS_{p}_ROOT", "")}'
-                     if arr_name in w.roots else "not set up (no moves)"))
+                     if arr_name in w.roots else "not set up (no moves)", "arr"))
     judge = w.val("JUDGE", "claude")
     if judge == "rules":
         ratings, genres = rules_now(w, {})
-        rows += [("Who decides", "the rules; titles in between: " + dict(MIDDLES)[w.val("RULES_MIDDLE", "ask")].split(":")[0].lower()),
-                 ("Kids ratings and genres", f'{", ".join(ratings)}; {", ".join(genres)}')]
+        rows += [("Who decides", "the rules; titles in between: " + dict(MIDDLES)[w.val("RULES_MIDDLE", "ask")].split(":")[0].lower(), "claude"),
+                 ("Kids ratings and genres", f'{", ".join(ratings)}; {", ".join(genres)}', "claude")]
     elif judge == "llm":
-        rows += [("Who decides", f'the model {w.val("LLM_MODEL")} at {w.val("LLM_URL")}'),
-                 ("Children", w.v.get("AUDIENCE") or "not said")]
+        rows += [("Who decides", f'the model {w.val("LLM_MODEL")} at {w.val("LLM_URL")}', "claude"),
+                 ("Children", w.v.get("AUDIENCE") or "not said", "claude")]
     else:
-        rows += [("Who decides", "Claude"),
-                 ("Claude key", "saved" if w.v.get("ANTHROPIC_API_KEY") else "none yet (preview runs don't need one)"),
-                 ("Children", w.v.get("AUDIENCE") or "not said"),
-                 ("Monthly budget", f'${w.v.get("MONTHLY_BUDGET_USD", "1.00")}')]
+        rows += [("Who decides", "Claude", "claude"),
+                 ("Claude key", "saved" if w.v.get("ANTHROPIC_API_KEY") else "none yet (preview runs don't need one)", "claude"),
+                 ("Children", w.v.get("AUDIENCE") or "not said", "claude"),
+                 ("Monthly budget", f'${w.v.get("MONTHLY_BUDGET_USD", "1.00")}', "claude")]
     rows += [
              ("Page password", "saved" if w.v.get("PAGE_PASSWORD") else "set in .env" if w.env.get("PAGE_PASSWORD")
-              else "none: the page asks for a code from the log"),
-             ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}'),
-             ("Parent tips in summaries", "yes" if w.val("PARENT_NOTES", "0") == "1" else "no"),
+              else "none: the page asks for a code from the log", "options"),
+             ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}', "options"),
+             ("Parent tips in summaries", "yes" if w.val("PARENT_NOTES", "0") == "1" else "no", "options"),
              ("Age groups", f'{w.val("AGE_GROUPS").replace(",", ", ")} (labels: {w.val("AGE_LABELS", "preview")})'
-              if w.val("AGE_GROUPS") else "none"),
-             ("TMDb key", "saved" if w.v.get("TMDB_KEY") else "none")]
+              if w.val("AGE_GROUPS") else "none", "options"),
+             ("TMDb key", "saved" if w.v.get("TMDB_KEY") else "none", "options")]
     if w.kind == "plex":
-        rows += [("Tautulli", w.v.get("TAUTULLI_URL") or "not set up (no Most Watched)")]
+        rows += [("Tautulli", w.v.get("TAUTULLI_URL") or "not set up (no Most Watched)", "options")]
     modes = {"preview": "preview", "live": "live", "off": "off"}
     rows += [("Match check, logo check", f'{modes.get(w.val("MATCH_FIX", "preview"), "preview")}, '
-                                         f'{modes.get(w.val("LOGO_CHECK", "preview"), "preview")}')]
+                                         f'{modes.get(w.val("LOGO_CHECK", "preview"), "preview")}', "advanced")]
     if w.settings:
         note = ("Saving restarts Curator with these settings. It takes a few seconds, and a nightly run in progress "
                 "has to finish first.")
@@ -983,8 +1002,10 @@ def render(w, step, error="", form=None):
         note = ("Saving restarts Curator in <b>preview</b>: it reads your library and lists what it would do, and "
                 "changes nothing. Keys are never shown again on this page." + guide("live", "What to do next")
                 + guide(f"child-{w.kind}", f"A child's account in {name}"))
-    inner = ('<ul class="sum">' + "".join(f"<li><span>{esc(a)}</span>{esc(b)}</li>" for a, b in rows) + "</ul>"
-             f'<div class="hint" style="margin:14px 0 16px">{note}</div>')
+    inner = ('<ul class="sum">' + "".join(
+        f'<li><div><span>{esc(a)}</span>{esc(b)}</div><a href="{w.home}?step={s}" aria-label="Change: {esc(a)}">Change</a></li>'
+        for a, b, s in rows) + "</ul>"
+             f'<div class="hint lead">{note}</div>')
     return form_page(w, step, inner, "Save and restart Curator" if w.settings else "Save and start Curator", error)
 
 
@@ -992,17 +1013,13 @@ def code_page(settings=False, error="", page=False):
     """The page that asks for the code from the log: before the first setup, or (settings) before Curator's
     pages when no page password is set. `page` is the decide page's own: after the code it goes back there."""
     what, prefix = ("Page", "") if settings and page else ("Settings", "/settings") if settings else ("Setup", "/setup")
-    why = ("Curator printed it to its log just now: <code>docker compose logs curator</code>. The page has no "
-           "password, so the code keeps it closed to anyone else on your network. It changes each time Curator "
-           "starts; set a page password to get a login instead."
-           if settings else
-           "Curator printed it to its log when it started: <code>docker compose logs curator</code>. It keeps "
-           "this page closed to anyone else on your network.")
+    why = ('<div class="hint lead">The page has no password, so a code from the log keeps it closed to anyone else '
+           "on your network. Set a page password in Settings to get a login instead.</div>" if settings else "")
     body = ((pk.banner(error, "error") if error else "")
-            + f'<form class="s" method="post" action="{prefix}/code">'
-            + field(f"{what} code", "code", "", why, placeholder="xxxx-xxxx")
-            + '<div class="go"><button class="primary">Continue</button>'
-            + ('<a href="/">Back to the decide page</a>' if settings and not page else "") + "</div></form>")
+            + f'<form class="s" method="post" action="{prefix}/code">{why}'
+            + field(f"{what} code", "code", "", placeholder="xxxx-xxxx")
+            + pk.setup_code_hint("Curator", "curator", "page" if settings else "setup")
+            + '<div class="go"><button class="primary">Continue</button></div></form>')
     return pk.page("Curator" if settings and page else "Curator settings" if settings else "Set up Curator", body,
                    sub=f"Enter the {what.lower()} code to {'go on' if settings else 'begin'}", css=CSS, width=680)
 
@@ -1014,14 +1031,14 @@ def done_page(settings=False, judge="claude"):
             + ("Claude." if judge == "claude" else "the model."))
     if settings:
         body = (pk.banner("Saved. Curator is restarting with the new settings.", "ok")
-                + "<p>This page goes back to the decide page in a few seconds.</p>")
+                + "<p>This page goes back to Curator's page in a few seconds.</p>")
         return pk.page("Curator settings", body, sub="Done", css=CSS, width=680, refresh="8;url=/")
     body = (pk.banner("Saved. Curator is restarting in preview mode.", "ok")
             + "<p>This page turns into the decide page in a few seconds. Next:</p><ol>"
-              "<li>Run a preview now: open <b>Tools</b> on the decide page and press <b>Run now</b>.</li>"
+              "<li>Run a preview now: open <b>Tools</b> at the top of Curator's page and press <b>Run now</b>.</li>"
               f"<li>Read the log on the Tools page: it lists what each title would get.{sent}</li>"
               "<li>When it looks right, go live under <b>Going live</b> on the Tools page, one step at a time.</li></ol>"
-              "<p>To change an answer later, use the <b>Settings</b> link on the decide page.</p>")
+              "<p>To change an answer later, open <b>Settings</b> at the top of Curator's page.</p>")
     return pk.page("Set up Curator", body, sub="Done", css=CSS, width=680, refresh="8;url=/")
 
 
@@ -1032,8 +1049,9 @@ class Flow:
     own page server for its Settings page. `make` builds the Wizard when the pages are first opened; `code`
     (when set) has to be entered first; `guard` is a lock to hold from the save until the restart."""
 
-    def __init__(self, make, settings=False, code=None, guard=None, on_code=None):
+    def __init__(self, make, settings=False, code=None, guard=None, on_code=None, menu=None):
         self.make, self.settings, self.code, self.guard, self.on_code = make, settings, code, guard, on_code
+        self.menu = menu        # Curator's row of page links, for the Settings page; called when the pages open
         self.w = None
         self.home = self.prefix = "/settings"
         if not settings:
@@ -1087,6 +1105,7 @@ class Flow:
     def wizard(self):
         if self.w is None:
             self.w = self.make()
+            self.w.menu = self.menu() if self.menu else ""
         return self.w
 
     def get(self, h):
@@ -1136,7 +1155,10 @@ class Flow:
                     nxt = "review"          # changing one answer goes straight back to the overview
             except Problem as p:
                 shown = step if step == "server" or "server" in w.done else w.first_open()
-                return h.reply(200, render(w, shown, str(p), form), pk.HTML)
+                said = str(p)
+                if step == "options" and form.get("password") and "password" not in said:
+                    said += " Type the password again in both boxes: they are never filled in for you."
+                return h.reply(200, render(w, shown, said, form), pk.HTML)
         h.reply(303, "", headers={"Location": f"{self.home}?step={nxt}"})
 
 

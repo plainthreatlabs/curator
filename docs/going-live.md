@@ -57,7 +57,7 @@ Things to know before you start:
 
 ## Where MODE and MOVES are
 
-**If you used the setup page:** open Curator's page, follow **Tools** at the top right and look under
+**If you used the setup page:** open Curator's page, open **Tools** at the top and look under
 **Going live**. Pick **Preview**, **Live** (`MODE`) or **Live with moves** (`MODE` and `MOVES`) and press
 **Change**. The page asks once more before anything goes live, then Curator restarts with the new choice.
 Going back to Preview works the same way. What you pick there wins over `MODE` and `MOVES` set anywhere

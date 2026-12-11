@@ -80,7 +80,8 @@ The README explains the three under [Who decides](../README.md#who-decides).
 <img src="images/setup-options.png" width="560" alt="Step 6: time zone, run time, page password and optional keys">
 
 Your time zone, when the nightly run happens, and a password for Curator's page. Set a password if anyone
-else on your network could open the page. The other boxes are optional:
+else on your network could open the page: at least 10 characters, typed twice. Without one, the page asks
+for a code from Curator's log instead. The other boxes are optional:
 
 - **Write parent tips into the summaries**: see [Parent tips](features.md#parent-tips).
 - **TMDb API key**: adds keywords to what Claude is told about a title.
@@ -119,11 +120,11 @@ Curator sorts the titles; who may open which library is set on your media server
 
 ## Changing an answer later
 
-The decide page has a **Settings** link at the top right. It shows the same summary; click a step to
-change it. Saving restarts Curator with the new answer.
+Open **Settings** in the row of links at the top of Curator's page. It shows the same summary, with a
+**Change** link beside each answer. Saving restarts Curator with the new answer.
 
-Going live is on the **Tools** page, also linked at the top right (see [Going live](going-live.md)). A few
+Going live is on the **Tools** page, in the same row (see [Going live](going-live.md)). A few
 settings are not on any page: the weekly email and some others.
 [Changing a setting](features.md#changing-a-setting) says where those go on each install.
 
-<img src="images/settings.png" width="560" alt="The Settings page: the same summary, with each step a link">
+<img src="images/settings.png" width="560" alt="The Settings page: the same summary, with a Change link beside each answer">

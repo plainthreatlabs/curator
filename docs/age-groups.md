@@ -39,7 +39,7 @@ AGE_LABELS=preview
 Then restart Curator (`docker compose up -d`).
 
 **Start in preview.** With `AGE_LABELS=preview` Curator works out every group and writes no label. After the
-next nightly run (or **Run now** on the Tools page), open Curator's page and follow
+next nightly run (or **Run now** on the Tools page), open Curator's page and open
 **Age groups** at the top: every kids title is listed under its group. When the list looks right, set
 `AGE_LABELS=live` (or choose Live on the Advanced step) and the next run labels the titles.
 

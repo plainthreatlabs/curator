@@ -281,7 +281,7 @@ class Pages(unittest.TestCase):
         cookie = headers["Set-Cookie"].split(";")[0]
         status, _, body = ask(self.PORT, "GET", "/", Cookie=cookie)
         self.assertEqual(status, 200)
-        self.assertIn("Kids library", body)
+        self.assertIn("Titles to decide", body)
         self.assertEqual(ask(self.PORT, "POST", "/decide", "key=nothing&label=kids", Cookie=cookie)[0], 400)
 
     def test_open_pages_show_only_counts(self):
@@ -787,7 +787,7 @@ class TmdbLinks(unittest.TestCase):
 
     def test_the_page_says_a_click_moves_the_title_only_when_moves_are_live(self):
         unsure = {"verdict": "kids", "confidence": "low", "reason": "r", "source": "m", "title": "Pip", "library": "Movies"}
-        for moves, says in (("preview", "moves once moves are live"), ("live", "straight away")):
+        for moves, says in (("preview", "Preview: nothing moves yet"), ("live", "straight away")):
             c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", MOVES=moves)
             c.save("decisions.json", {"a": unsure})
             self.assertIn(says, c.render_page())

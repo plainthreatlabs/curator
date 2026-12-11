@@ -141,7 +141,7 @@ def email():
     moves = [{"to": "Kids Movies"}, {"to": "Kids TV"}, {"to": "Kids Movies"}, {"to": "Movies"}]
     html = curator.render_report(recent, moves, 214, {"calls": 37, "usd": 0.06}, len(curator.pending_decisions()))[2]
     # a made-up day in place of today, so a picture of this page changes only when the page does
-    return re.sub(r"Week to \w+ \d+ \w+", "Week to Sunday 11 January", html, count=1)
+    return re.sub(r"the week to \w+ \d+ \w+", "the week to Sunday 11 January", html, count=1)
 
 
 class Demo(curator.DecideHandler):

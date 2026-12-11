@@ -1417,21 +1417,32 @@ PAGE_CSS = """
 .card{transition:opacity .3s}.card.gone{opacity:0}
 .tip{margin-top:6px;font-size:14px;color:#4a4a45}
 .ctitle a{text-decoration:underline;text-decoration-color:#b9b6ad;text-underline-offset:3px}
-.cact form{flex:1}.cact button{width:100%}
-.bk{background:#1c1c1a;color:#fff;border-color:#1c1c1a;font-weight:600}
+.cact form[action=decide]{flex:1}.cact form[action=decide] button{width:100%}
 .cact button{min-height:44px}
+.cerr{color:#b3321d;font-size:14px;margin-top:8px}
 """
 
+# A decided card fades out; focus moves to the next card's first button (or the count, when none is left), so a
+# keyboard user doesn't land back at the top of the page. A refusal shows in the card itself.
 PAGE_JS = """
 document.addEventListener('submit', async e => {
   const f = e.target, card = f.closest('.card'); if (!card || f.getAttribute('action') !== 'decide') return;
   e.preventDefault(); card.querySelectorAll('button').forEach(b => b.disabled = true);
-  f.querySelector('button').textContent = 'Saving…';
-  const r = await fetch(f.action + '?js=1', {method: 'POST', body: new URLSearchParams(new FormData(f))});
-  if (!r.ok) { alert(await r.text()); card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
+  const btn = f.querySelector('button'), was = btn.textContent; btn.textContent = 'Saving…';
+  let r = null, why = "Couldn't reach Curator. Try again in a moment.";
+  try { r = await fetch(f.action + '?js=1', {method: 'POST', body: new URLSearchParams(new FormData(f))});
+        if (!r.ok) why = await r.text(); } catch (_) { r = null; }
+  if (!r || !r.ok) {
+    let err = card.querySelector('.cerr'); if (!err) { err = document.createElement('div'); err.className = 'cerr';
+      err.setAttribute('role', 'alert'); card.appendChild(err); }
+    err.textContent = why; btn.textContent = was;
+    card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
+  const next = card.nextElementSibling;
   card.classList.add('gone'); setTimeout(() => { card.remove();
     const n = [...document.querySelectorAll('.card')].filter(c => c.querySelector('form[action=decide]')).length, c = document.getElementById('count');
     c.textContent = n ? n + (n == 1 ? ' title is' : ' titles are') + ' waiting for your decision' : 'Every title has been sorted.';
+    const to = next && next.querySelector('button:not([disabled])');
+    if (to) to.focus(); else { c.tabIndex = -1; c.focus(); }
   }, 300);
 });
 """
@@ -1440,16 +1451,24 @@ document.addEventListener('submit', async e => {
 GUESS = {"claude": "Claude's guess", "llm": "The model's guess", "rules": "Until you choose"}[JUDGE]
 
 
-def render_page():
+def render_page(problem=""):
     pending = pending_decisions()
     answers = load("answers.json", {})
     n = len(pending)
     count = f"{n} title{'s are' if n != 1 else ' is'} waiting for your decision" if n else "Every title has been sorted."
-    learns = "" if JUDGE == "rules" else f", and {WHO} uses your answer when it judges similar titles"
-    then = (f"moves to the right {NAME} library straight away" if MOVES == "live" else
-            "keeps your answer, and moves once moves are live (see Going live on the Tools page)")
-    h = [f'<div class="intro">{WHO[0].upper() + WHO[1:]} could not tell whether these belong in the Kids library. Pick one for each: the title '
-         f'{then}{learns}.</div>'] if n else []
+    who = WHO[0].upper() + WHO[1:]
+    learns = "" if JUDGE == "rules" else f" and {WHO} learns from it"
+    h = [menu("/")]
+    if problem:
+        h.append(pk.banner(esc(problem), "error"))
+    if n:
+        h.append(f'<div class="intro">{who} wasn\'t sure about these. Choose for each one; Curator remembers your '
+                 f'answer{learns}.' + (f" The title moves to the right {NAME} library straight away." if MOVES == "live"
+                                      else "") + '</div>')
+        if MOVES != "live":
+            h.append(pk.banner("Preview: nothing moves yet. Switch moves on under Tools, Going live.", "info"))
+    else:
+        h.append(pk.empty(f"Nothing to decide. When {WHO} isn't sure about a title, it waits here for you."))
     cs = []
     for key, d in pending:
         k = d["verdict"] == "kids"
@@ -1463,23 +1482,20 @@ def render_page():
                  + (f'<div class="tip"><b>Parent tip:</b> {esc(tip)}</div>' if tip else ""),
             badges=pk.badge(f'{GUESS}: {"for kids" if k else "not for kids"}', pk.GREEN if k else pk.GREY),
             action="".join(f'<form method="post" action="decide"><input type="hidden" name="key" value="{esc(key)}">'
-                           f'<input type="hidden" name="label" value="{lab}"><button class="{cls}">{txt}</button></form>'
-                           for lab, cls, txt in ((LABEL_FORCE_YES, "bk", "For kids"), (LABEL_FORCE_NO, "", "Not for kids")))))
+                           f'<input type="hidden" name="label" value="{lab}"><button>{txt}</button></form>'
+                           for lab, txt in ((LABEL_FORCE_YES, "For kids"), (LABEL_FORCE_NO, "Not for kids")))))
     if cs:
         h.append(pk.cards(cs))
     recent = sorted(answers.items(), key=lambda kv: kv[1]["when"], reverse=True)[:15]
     if recent:
-        h.append(pk.section("Your recent decisions", pk.INK, len(recent)))
+        h.append(pk.section("Your recent decisions", n=len(recent)))
         h.append(pk.cards(pk.card(
             esc(a["title"].rsplit(" (", 1)[0] if a["title"].endswith(")") and a["title"][-5:-1].isdigit() else a["title"]),
             "Marked " + ("for kids" if a["label"] == LABEL_FORCE_YES else "not for kids"),
             action=f'<form method="post" action="undo"><input type="hidden" name="key" value="{esc(key)}">'
                    '<button>Undo</button></form>') for key, a in recent))
-    # The Settings page exists only where the setup page made the settings; a Curator set up by environment
-    # variables is changed there.
-    return pk.page("Kids library", "".join(h), sub=f'<span id="count">{count}</span>', css=PAGE_CSS + firstrun.BRAND_CSS, js=PAGE_JS,
-                   width=720, action='<span>' + ('<a href="/ages">Age groups</a> &nbsp; ' if AGE_GROUPS else "")
-                   + '<a href="/tools">Tools</a>' + (' &nbsp; <a href="/settings">Settings</a>' if SAVED else "") + '</span>')
+    return pk.page("Titles to decide", "".join(h), sub=f'<span id="count" aria-live="polite">{count}</span>',
+                   css=PAGE_CSS + firstrun.BRAND_CSS, js=PAGE_JS, width=720)
 
 
 # ---- the Age groups page (/ages): every kids title under its group, with a way to move it to another one
@@ -1490,24 +1506,28 @@ AGES_CSS = """
 """
 
 
-def render_ages():
+def render_ages(problem=""):
     ages = load("ages.json", {})
     live = MODE == "live" and AGE_LABELS == "live"
-    h = [f'<div class="intro">Each kids title has one age label, for the youngest group it suits. In {NAME}, let each '
-         "child's account see only the labels up to their age. To move a title, choose another group here or change "
-         f"its label in {NAME}: your choice stays.</div>"]
+    h = [menu("/ages")]
+    if problem:
+        h.append(pk.banner(esc(problem), "error"))
+    h.append(f'<div class="intro">Each kids title has one age label, for the youngest group it suits. In {NAME}, let '
+             "each child's account see only the labels up to their age. To move a title, choose another group here or "
+             f"change its label in {NAME}: your choice stays.</div>")
     if not live:
-        h.append(pk.banner("Preview: this is what Curator would label. Nothing is labelled yet; set the age group "
-                           "labels to Live (AGE_LABELS=live) when the list looks right. A group you choose here is "
-                           "labelled straight away.", "warn"))
+        where = "in Settings, Advanced" if SAVED else "in your settings (AGE_LABELS)"
+        h.append(pk.banner("Preview: this is what Curator would label. Nothing is labelled yet; when the list looks "
+                           f"right, switch age labels to Live {where}. A group you choose here is labelled straight "
+                           "away.", "info"))
     if not ages:
-        h.append('<p>No title has an age group yet. They are filled in by the nightly run.</p>')
+        h.append(pk.empty("No title has an age group yet. The nightly run fills them in."))
     for g in AGE_GROUPS + sorted({int(r["label"].split("-")[1]) for r in ages.values()} - set(AGE_GROUPS)):
         label = f"age-{g}"
         rows = sorted(((k, r) for k, r in ages.items() if r["label"] == label), key=lambda kr: (kr[1].get("title") or "").lower())
         if not rows:
             continue
-        h.append(pk.section(f"From age {g}", pk.INK, len(rows)))
+        h.append(pk.section(f"From age {g}", n=len(rows)))
         h.append(pk.cards(pk.card(
             esc(r.get("title") or ""), esc(r.get("library") or ""),
             badges=pk.badge("your choice", pk.GREEN) if r.get("own") else "",
@@ -1517,7 +1537,7 @@ def render_ages():
                    + ('<option value="">Curator\'s choice</option>' if r.get("own") else "")
                    + '</select><button>Change</button></form>') for k, r in rows))
     return pk.page("Age groups", "".join(h), sub=", ".join(f"{n} in {lab}" for lab, n in age_counts(ages)) or "no titles yet",
-                   css=AGES_CSS + firstrun.BRAND_CSS, width=720, action='<a href="/">Back to the decide page</a>')
+                   css=AGES_CSS + firstrun.BRAND_CSS, width=720)
 
 
 def set_age(key, group):
@@ -1612,7 +1632,8 @@ def _restart_after_save():
 # no page password it asks for a code from the log instead, and so does the decide page: a click there changes
 # the library, so it is never open to whoever can reach the port.
 SETTINGS = firstrun.Flow(lambda: firstrun.Wizard.reopen(DATA, MODEL, ENV), settings=True, guard=_run_lock,
-                         code=None if PAGE_PASSWORD else firstrun.new_code(), on_code=_settings_code_hint)
+                         code=None if PAGE_PASSWORD else firstrun.new_code(), on_code=_settings_code_hint,
+                         menu=lambda: menu("/settings"))
 
 
 # ---- the Tools page (/tools): the commands people otherwise type into a terminal, as buttons. Behind the same
@@ -1626,6 +1647,7 @@ TOOLS_CSS = """
 .pick{display:flex;flex-direction:column;gap:8px;margin:0 0 12px;width:100%}
 .pick label{border:1px solid #cfccc3;border-radius:6px;padding:9px 14px;cursor:pointer;background:#fff}
 .pick input{margin-right:8px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 button[disabled]{opacity:.5;cursor:default}
 pre.log{background:#fff;border:1px solid #e4e2dc;border-radius:8px;padding:14px 16px;margin:0 0 20px;overflow-x:auto;
   white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;max-height:520px;overflow-y:auto}
@@ -1672,17 +1694,21 @@ def _logo_check():
 
 
 def tool_jobs():
-    """{name: (button, what it does, function)}: the jobs this Curator can do, in the order the page lists them."""
-    jobs = {"run": ("Run now", f"The whole nightly run, now. It also runs by itself every day at {RUN_AT}.", _full_run)}
+    """{name: (card title, button, what it does, function)}: the jobs this Curator can do, in the order the page
+    lists them. The button's words name the job in the log and on the page while it runs."""
+    jobs = {"run": ("Nightly run", "Run now", f"The whole nightly run, now. It also runs by itself every day at {RUN_AT}.",
+                    _full_run)}
     if MATCH_FIX != "off":
-        jobs["matches"] = ("Check matches", f"The match check only ({MATCH_FIX}).", fix_matches)
+        jobs["matches"] = ("Match check", "Check matches", "Compares matches with Radarr and Sonarr, and " + (
+            "fixes the wrong ones." if MATCH_FIX == "live" else "in preview only lists them."), fix_matches)
     if JUDGE == "claude" and LOGO_CHECK != "off" and ENV.get("ANTHROPIC_API_KEY") and MODE == "live":
-        jobs["logos"] = ("Check logos", f"The logo check only ({LOGO_CHECK}).", _logo_check)
+        jobs["logos"] = ("Logo check", "Check logos", f"The logo check only ({LOGO_CHECK}).", _logo_check)
     if IS_PLEX:
-        jobs["sweep"] = ("Sweep for leaks", "Looks for kids titles that show up in a main library as well, now.",
+        jobs["sweep"] = ("Leak check", "Sweep for leaks", "Checks for kids titles in the main library.",
                          lambda: log(f"leak sweep: {', '.join(sweep_kids_leaks()) or 'nothing leaked'}"))
     if pk.smtp_ready():
-        jobs["email"] = ("Send a test email", "Sends the weekly email now, marked as a test.", lambda: weekly_report(test=True))
+        jobs["email"] = ("Test email", "Send a test email", "Sends the weekly email now, marked as a test.",
+                         lambda: weekly_report(test=True))
     return jobs
 
 
@@ -1694,7 +1720,7 @@ def start_job(name, title=""):
             return "Type the title first, exactly as your media server shows it."
         label, work = f"Trying one title ({title})", lambda: _one_title(title)
     elif name in (jobs := tool_jobs()):
-        label, work = jobs[name][0], jobs[name][2]
+        label, work = jobs[name][1], jobs[name][3]
     else:
         return "That button isn't available on this Curator."
     if not _run_lock.acquire(blocking=False):
@@ -1766,28 +1792,29 @@ def _tool_form(action, button, fields="", off=False, cls=""):
 def render_tools(problem=""):
     busy = _run_lock.locked()
     running = busy and _job["what"] and not _job["ended"]
-    h = [f'<div class="intro">The things you would otherwise type into a terminal. One job runs at a time, and a '
-         f'run started here keeps to the same nightly limits{"" if JUDGE == "rules" else " and monthly budget"}.</div>']
+    h = [menu("/tools"), f'<div class="intro">Run Curator now, try it on one title, and choose what it may change. One '
+         f'job runs at a time, and a run started here keeps to the same nightly limits'
+         f'{"" if JUDGE == "rules" else " and monthly budget"}.</div>']
     if problem:
-        h.append(pk.banner(esc(problem), "warn"))
+        h.append(pk.banner(esc(problem), "error"))
     if running:
         h.append(pk.banner(f'{esc(_job["what"])} is running (started {_clock(_job["started"])}). This page reloads by '
                            'itself; the log below shows how far it is.', "ok"))
     elif busy:
         h.append(pk.banner("Curator is doing a run. The buttons work again when it has finished.", "ok"))
     elif _job["ended"] and _job["error"]:
-        h.append(pk.banner(f'{esc(_job["what"])} failed at {_clock(_job["ended"])}: {esc(_job["error"])}', "warn"))
+        h.append(pk.banner(f'{esc(_job["what"])} failed at {_clock(_job["ended"])}: {esc(_job["error"])}', "error"))
     elif _job["ended"]:
         h.append(pk.banner(f'{esc(_job["what"])} finished at {_clock(_job["ended"])}. The log below says what it did.', "ok"))
     status = load("status.json", {})
-    h.append(pk.tiles([("Switched on", {"preview": "Preview", "labels": "Live", "moves": "Live with moves"}[live_now()],
+    h.append(pk.tiles([("Mode", {"preview": "Preview", "labels": "Live", "moves": "Live with moves"}[live_now()],
                         pk.INK if MODE == "live" else pk.AMBER),
                        ("Last full run", esc(pk.when(status.get("last_success")) or "not yet"),
                         pk.INK if status.get("last_run_ok", 1) else pk.AMBER),
                        ("Waiting for you", len(pending_decisions()), pk.INK)]))
-    cs = [pk.card(esc(button), esc(what), action=_tool_form("run", button, f'<input type="hidden" name="do" value="{name}">', busy,
-                                                           "primary" if name == "run" else ""))
-          for name, (button, what, _) in tool_jobs().items()]
+    cs = [pk.card(esc(title), esc(what), action=_tool_form("run", button, f'<input type="hidden" name="do" value="{name}">', busy,
+                                                          "primary" if name == "run" else ""))
+          for name, (title, button, what, _) in tool_jobs().items()]
     cs.insert(1, pk.card("Try one title", "Judges one title, to try your rules on it. Type it exactly as your media server "
                          "shows it." + (" On live it also writes that title's parent tip." if JUDGE != "rules" else ""),
                          action=_tool_form("run", "Try it", '<input type="hidden" name="do" value="only">'
@@ -1795,24 +1822,32 @@ def render_tools(problem=""):
     cs.append(pk.card("Restart Curator", "Needed after you edit your family's rules (policy.txt). Takes a few seconds.",
                       action=_tool_form("restart", "Restart", off=busy)))
     h.append(pk.cards(cs))
-    h.append(pk.section("Going live", pk.INK))
+    h.append(pk.section("Going live"))
     if SAVED:
         now = live_now()
         picks = "".join(f'<label><input type="radio" name="choice" value="{c}"{" checked" if c == now else ""}>{esc(text)}</label>'
                         for c, text, _, _ in LIVE_CHOICES)
         h.append(pk.cards([pk.card("What Curator may change", "Start on preview, read the log of a run, then go live one step "
                                    "at a time. Curator restarts when you change this.",
-                                   action=_tool_form("live", "Change", f'<div class="pick">{picks}</div>', busy))]))
+                                   action=_tool_form("live", "Change", '<fieldset class="pick"><legend class="vh">What Curator '
+                                                     f'may change</legend>{picks}</fieldset>', busy))]))
     else:
         h.append(pk.note("This Curator was set up with environment variables, so going live is switched there: set MODE "
                          "(and later MOVES) to live in .env, compose.yaml or your container app, and start it again."))
-    h.append(pk.section("Recent log", pk.INK))
+    h.append(pk.section("Recent log"))
     lines = [re.sub(r"((?:setup|page) code: )\S+", r"\1(hidden)", line) for line in LOG_LINES]
     h.append(f'<pre class="log">{esc(chr(10).join(lines)) or "Nothing has been logged since Curator started."}</pre>'
              '<p class="small">The newest 300 lines since Curator last started. Your container app or '
              '<code>docker logs curator</code> shows all of it.</p>')
     return pk.page("Curator tools", "".join(h), sub="Run, check and switch on", css=TOOLS_CSS + firstrun.BRAND_CSS, width=720,
-                   refresh="5" if running else None, action='<a href="/">Back to the decide page</a>')
+                   refresh="5" if running else None)
+
+
+def menu(current):
+    """The row of links under each page's title. Age groups and Settings only where this Curator has them; a
+    Curator set up by environment variables is changed there, so it has no Settings page."""
+    return pk.nav([("/", "To decide")] + ([("/ages", "Age groups")] if AGE_GROUPS else []) + [("/tools", "Tools")]
+                  + ([("/settings", "Settings")] if SAVED else []), current)
 
 
 def render_live_confirm(choice):
@@ -1923,11 +1958,11 @@ class DecideHandler(pk.PageHandler):
         if path == "/undo":
             label = None
         if not _run_lock.acquire(timeout=5):   # the nightly run rewrites the same files
-            return self.reply(503, "Curator is doing its nightly run. Try again in a few minutes.")
+            return self.refused(503, "Curator is doing its nightly run. Try again in a few minutes.")
         try:
             found = set_force_label(key, d["library"], label)
             if not found:
-                return self.reply(404, f"{title_of(d)} wasn't found in {NAME}. It may have been removed.")
+                return self.refused(404, f"{title_of(d)} wasn't found in {NAME}. It may have been removed.")
             answers = load("answers.json", {})
             if label:
                 answers[key] = {"label": label, "title": title_of(d), "when": dt.datetime.now(TZ).isoformat(timespec="seconds")}
@@ -1938,12 +1973,20 @@ class DecideHandler(pk.PageHandler):
             log(f"decide page: {title_of(d)} -> {label or 'undone'}; {result}")
         except Exception as e:
             log(f"decide page failed for {title_of(d)}: {type(e).__name__}: {e}")
-            return self.reply(502, f"Couldn't update {NAME}; see the Curator log.")
+            return self.refused(502, f"Couldn't update {NAME}; see the Curator log.")
         finally:
             _run_lock.release()
         if "js=1" in self.path:   # the page's script: it removes the card itself
             return self.reply(200, "ok")
         self.reply(303, "", headers={"Location": "/"})
+
+    def refused(self, status, text, render=render_page):
+        """Why a button did nothing: plain text for the decide page's script, which shows it in the card;
+        otherwise the page again with the reason at the top, so a form without the script isn't left on a bare
+        line of text."""
+        if "js=1" in self.path:
+            return self.reply(status, text)
+        self.reply(status, render(text), pk.HTML)
 
     def post_age(self, key, group):
         """The Age groups page's Change button. `group` is one of AGE_GROUPS, or empty for Curator's choice."""
@@ -1951,15 +1994,15 @@ class DecideHandler(pk.PageHandler):
         if not AGE_GROUPS or not rec or group not in [""] + [str(g) for g in AGE_GROUPS]:
             return self.reply(400, "bad request")
         if not _run_lock.acquire(timeout=5):   # the nightly run rewrites the same files
-            return self.reply(503, "Curator is doing its nightly run. Try again in a few minutes.")
+            return self.refused(503, "Curator is doing its nightly run. Try again in a few minutes.", render_ages)
         try:
             result = set_age(key, int(group) if group else None)
             if result is None:
-                return self.reply(404, f"{rec.get('title')} wasn't found in {NAME}. It may have been removed.")
+                return self.refused(404, f"{rec.get('title')} wasn't found in {NAME}. It may have been removed.", render_ages)
             log(f"age groups page: {rec.get('title')} -> {result}")
         except Exception as e:
             log(f"age groups page failed for {rec.get('title')}: {type(e).__name__}: {e}")
-            return self.reply(502, f"Couldn't update {NAME}; see the Curator log.")
+            return self.refused(502, f"Couldn't update {NAME}; see the Curator log.", render_ages)
         finally:
             _run_lock.release()
         self.reply(303, "", headers={"Location": "/ages"})
@@ -2019,7 +2062,7 @@ def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(
                            f"{esc(e['result'])}). Pick another in {NAME} under "
                            f"{'Edit &rarr; Logo' if IS_PLEX else 'Edit images'}.", "warn"))
     h.append(pk.footer(f"{esc(week)}<br>{esc(spend)}"))
-    html = pk.email_html(f"{NAME} kids library", f'Week to {dt.datetime.now(TZ).strftime("%A %d %B")}', "".join(h),
+    html = pk.email_html(f"{NAME} kids library", f'Curator, the week to {dt.datetime.now(TZ).strftime("%A %d %B")}', "".join(h),
                          button_to=("Decide now", PAGE_URL) if pending and PAGE_URL else None)
     return subject, "\n".join(text), html
 

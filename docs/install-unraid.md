@@ -38,7 +38,7 @@ Saving restarts Curator in preview mode.
 
 ## 5. Try it
 
-Open **Tools** at the top right of Curator's page and press **Run now**; the log shows on the same page.
+Open **Tools** at the top of Curator's page and press **Run now**; the log shows on the same page.
 
 Or click Curator's icon, choose **Console** and run:
 

@@ -37,7 +37,7 @@ class Demo(unittest.TestCase):
             self.assertIn(part, page)
         self.assertIn("xxxx-xxxx", get("/code"))
         self.assertIn("Decide now", get("/email"))
-        self.assertIn("Week to Sunday 11 January", get("/email"))      # not today: the pictures must not change daily
+        self.assertIn("Curator, the week to Sunday 11 January", get("/email"))      # not today: the pictures must not change daily
         self.assertIn("Curator settings", get("/settings"))
         tools = get("/tools")
         for part in ("Run now", "Going live", "2026-01-11 02:15:00 run start", "Jan 1"):     # a made-up night, not today

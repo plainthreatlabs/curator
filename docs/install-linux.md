@@ -41,7 +41,7 @@ container, `localhost` is the container itself. Saving restarts Curator in previ
 
 ## 4. Try it
 
-Open **Tools** at the top right of Curator's page and press **Run now**; the log shows on the same page.
+Open **Tools** at the top of Curator's page and press **Run now**; the log shows on the same page.
 Or from the terminal, where the run's output prints:
 
 ```sh

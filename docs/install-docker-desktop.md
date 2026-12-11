@@ -81,7 +81,7 @@ When you press **Save**, Curator restarts in preview mode.
 
 ## 6. Try it
 
-Open **Tools** at the top right of Curator's page and press **Run now**; the log shows on the same page.
+Open **Tools** at the top of Curator's page and press **Run now**; the log shows on the same page.
 Or from the terminal, where the run's output prints:
 
 ```

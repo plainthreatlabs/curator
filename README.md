@@ -244,8 +244,8 @@ publish it on that machine's LAN address in `compose.yaml` for the setup.
   can open the `curator` folder). It holds your keys: treat it like `.env`. Keys are never shown on a page again.
 - What is saved there takes the place of the same settings in `.env`; Curator's log lists which ones at
   start.
-- To change an answer later, use the **Settings** link on the decide page. It shows the same steps with your
-  answers filled in, and saving restarts Curator. It is behind the page login; with no page password it is
+- To change an answer later, open **Settings** at the top of Curator's page. It shows your answers, each with a
+  **Change** link to its step, and saving restarts Curator. It is behind the page login; with no page password it is
   behind the page code that Curator prints to its log. To start over, delete `data/settings.json` and restart Curator.
 - Going live (`MODE`, `MOVES`) is on the **Tools** page, next to Settings. The weekly email, `PAGE_URL` and
   the Claude model are not on these pages. Set

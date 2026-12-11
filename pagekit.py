@@ -98,8 +98,10 @@ def note(text, colour=MUTED):
 
 
 def banner(text, kind="warn"):
-    """A highlighted notice: kind 'warn' (amber), 'error' (red) or 'ok' (green)."""
+    """A highlighted notice: kind 'warn' (amber: needs action soon), 'error' (red), 'ok' (green) or 'info' (grey:
+    a lasting state such as a preview mode, which isn't a problem and so shouldn't look like one)."""
     style = {"warn": "background:#fbf3e2;border:1px solid #ecd9ad;",
+             "info": f"background:#efeee9;border:1px solid {LINE};",
              "ok": "background:#eaf4ea;border:1px solid #c3dfc6;"}.get(kind, "background:#fbeae6;border:1px solid #efc3b9;")
     return f'<div style="{style}padding:10px 14px;border-radius:6px;margin:12px 0;line-height:1.5">{text}</div>'
 
@@ -157,6 +159,29 @@ def card(title, sub="", facts=(), body="", action="", check="", badges="", href=
 def cards(items):
     """Wrap card(...) strings in the one bordered list that holds them."""
     return '<div class="cards">' + "".join(items) + "</div>"
+
+
+def nav(items, current="", label="Pages", kind="page"):
+    """The menu row between an app's pages, under the title: items [(href, text)]. The item whose href is
+    `current` is marked as the one shown (kind "step" for the steps of a setup)."""
+    return f'<nav class="nav" aria-label="{esc(label)}">' + "".join(
+        f'<a href="{esc(href)}"' + (f' aria-current="{kind}"' if href == current else "") + f">{esc(text)}</a>"
+        for href, text in items) + "</nav>"
+
+
+def hint(text, more="", more_label="More about this"):
+    """A field's help: one short line, and the rest folded away under `more_label` so the form stays short."""
+    out = f'<div class="hint">{text}</div>'
+    return out + (f'<details class="hint"><summary>{esc(more_label)}</summary>{more}</details>' if more else "")
+
+
+def setup_code_hint(app, container, what="setup"):
+    """Where the setup code (or another code from the log: `what`) is: the same words in every app."""
+    return hint(f"It is in {esc(app)}'s log, on a line that starts with <code>{esc(what)} code:</code>. A new one is made "
+                f"each time {esc(app)} starts.",
+                f"In Docker Desktop: <b>Containers</b>, <b>{esc(container)}</b>, <b>Logs</b>. On a NAS: the container's "
+                f"log in its container app. In a terminal: <code>docker logs {esc(container)}</code>.",
+                "Where to find the log")
 
 
 # ---------------------------------------------------------------- email
@@ -244,6 +269,22 @@ ul,ol{{padding-left:20px}}
 .cact button{{padding:9px 16px}}
 .bar{{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0 20px}}
 .bar button{{padding:10px 18px;font-size:15px}}
+.nav{{display:flex;flex-wrap:wrap;gap:4px;margin:-14px 0 26px}}
+.nav a{{padding:6px 12px;border-radius:6px;color:{INK};text-decoration:none;font-size:14px;font-weight:500}}
+.nav a:hover{{background:#ebe9e3}}.nav a[aria-current]{{background:{INK};color:#fff}}
+.hint{{color:{MUTED};font-size:13px;line-height:1.5;max-width:70ch;margin-top:4px}}
+details.hint{{margin:2px 0 0}}details.hint summary{{font-size:13px}}details.hint[open] summary{{margin-bottom:2px}}
+.flabel,legend{{display:block;font-weight:600;font-size:13.5px;color:{INK};padding:0;margin:14px 0 4px}}
+.flabel .n,legend .n{{color:{MUTED};font-weight:400}}
+fieldset{{border:0;padding:0;margin:0;min-width:0}}
+input:not([type]),input[type=text],input[type=password],input[type=number],input[type=date],input[type=url],
+input[type=email],textarea,select{{font:inherit;padding:8px 10px;border:1px solid #cfccc3;border-radius:6px;
+  background:#fff;color:{INK};max-width:100%}}
+input[type=radio]{{width:18px;height:18px;margin:2px 0 0;accent-color:{INK}}}
+input:focus-visible,select:focus-visible,textarea:focus-visible{{outline:2px solid {BLUE};outline-offset:2px}}
+a.btn{{display:inline-block;font-size:14px;font-weight:500;border-radius:6px;border:1px solid #cfccc3;background:#fff;
+  color:{INK};text-decoration:none;padding:8px 14px;line-height:1.4}}a.btn:hover{{background:#f4f3ef}}
+button.danger{{color:{RED}}}button.danger:hover{{background:#fbeae6}}
 @media (max-width:640px){{
   body{{background:#fff;font-size:15.5px}}
   main{{padding:20px 16px 40px}}

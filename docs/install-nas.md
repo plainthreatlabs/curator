@@ -64,7 +64,7 @@ Saving restarts Curator in preview mode.
 
 ## Try it
 
-Open **Tools** at the top right of Curator's page and press **Run now**; the log shows on the same page.
+Open **Tools** at the top of Curator's page and press **Run now**; the log shows on the same page.
 
 Or open a terminal (or **Console**, **Exec**) on the `curator` container from the same app and run:
 
