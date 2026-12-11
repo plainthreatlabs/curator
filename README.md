@@ -329,8 +329,8 @@ expose it to the internet. The example Compose file binds it to `127.0.0.1`. To 
 at home, publish the port on your LAN address and set `PAGE_PASSWORD`; it then asks for a login (HTTP Basic,
 so put it behind HTTPS if anyone else is on the network). Without a password the page asks for a **page
 code** instead: Curator prints it to its log when the code page is opened (`docker compose logs curator`),
-and makes a new one each time it starts. Wrong codes are slowed down. `/health` and `/metrics` stay open
-without a login because they show only counts and change nothing.
+and makes a new one each time it starts. Wrong codes are slowed down. `/health`, `/metrics` and the logo
+(`/favicon.ico`) stay open without a login because they show only counts or the logo and change nothing.
 
 The page answers when you open it by IP address, as `localhost`, by a name without a dot (`nas`) or by a home
 name (`.local`, `.lan`, `.home`, `.home.arpa`, `.internal`). If you open it by another name, such as your own
@@ -463,7 +463,8 @@ docker run --rm -v "$PWD":/src:ro -w /src curator:test python -B -m unittest tes
 ## From Plain Threat
 
 Curator is made by Plain Threat Labs, the tools side of the [Plain Threat](https://plainthreat.com)
-security newsletter.
+security newsletter. Also from Plain Threat Labs: [PlaylistMaker](https://github.com/plainthreatlabs/playlistmaker), a
+small web page for Navidrome smart playlists.
 
 ## Licence
 

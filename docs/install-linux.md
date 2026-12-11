@@ -1,7 +1,8 @@
 # Install on Linux with Docker Compose
 
 Read [Before you start](before-you-start.md) first. You need Docker with the Compose plugin, version 2.24
-or newer (`docker compose version`).
+or newer (`docker compose version`). If `docker` answers "permission denied", put `sudo` in front of each
+`docker` command. To change a file, open it with `nano compose.yaml` (Ctrl-O saves, Ctrl-X leaves).
 
 ## 1. Make a folder and get the Compose file
 

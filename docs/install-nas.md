@@ -32,7 +32,7 @@ port in the addresses below. On QNAP, 8080 is the NAS's own admin page, so use a
 
 ## Where to paste it
 
-- **Synology (Container Manager):** **Project**, **Create**. Give it the name `curator`, pick any folder,
+- **Synology (Container Manager, DSM 7.2 or newer):** **Project**, **Create**. Give it the name `curator`, pick any folder,
   choose **Create docker-compose.yml**, paste the file and finish the wizard.
 - **TrueNAS (24.10 or newer):** **Apps**, **Discover Apps**, the menu at the top right, **Install via
   YAML**. Name it `curator` and paste the file.
@@ -81,7 +81,7 @@ titles it would decide and which moves it would make. When it looks right, go on
 In the same app, download the newest `ghcr.io/plainthreatlabs/curator:latest` image and recreate the
 container. In Portainer: open the stack, **Editor**, **Update the stack**, with **Re-pull image and
 redeploy** turned on. The other apps have a similar action on the project or app. Your answers and
-decisions are in the `curator-data` volume and are kept.
+decisions are in the data volume (its name ends in `curator-data`) and are kept.
 
 ## Your family's rules
 

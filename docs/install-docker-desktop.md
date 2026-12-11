@@ -98,6 +98,8 @@ The rules file is only used with Claude or a model; Simple (the rules on the set
 
 ## Updating
 
+Open a terminal in the `curator` folder as in step 3, then:
+
 ```
 docker compose pull
 docker compose up -d
