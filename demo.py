@@ -1,6 +1,6 @@
 """Curator's pages with made-up titles: a look before you install, and the source of the pictures in docs/.
 
-    docker run --rm -p 8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
+    docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
 
 Then open http://localhost:8080. Nothing is contacted: no media server, no Radarr or Sonarr, no model. The
 titles and addresses are invented, every test on the setup page passes, and clicks change only a temporary

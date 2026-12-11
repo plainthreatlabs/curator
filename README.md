@@ -15,14 +15,14 @@ Radarr, Sonarr or Tautulli.
 
 ## Look before you install
 
-The demo shows every page with made-up titles. It contacts nothing and keeps nothing:
+The demo shows every page with made-up titles. It asks for no login, contacts nothing and keeps nothing:
 
 ```sh
-docker run --rm -p 8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
+docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
 ```
 
 Open <http://localhost:8080> for the decide page, `/setup` for the setup page, `/settings` and `/email`.
-The pictures in these guides come from it.
+The pictures in these guides come from it. The demo has no login, so it listens on this computer only.
 
 ## Which server does what
 
@@ -420,14 +420,16 @@ Updating is in your install guide (each has an **Updating** section).
   on Unraid, `/mnt/user/appdata/curator/data`; with the NAS guide's file, the `curator-data` volume
   (`docker cp curator:/data ./curator-backup` copies it out). Keep your `policy.txt` with it.
 - **Roll back:** put the version you had before in place of `latest` in the image line (for example
-  `ghcr.io/plainthreatlabs/curator:1.0.0`; the versions are listed under **Packages** on the GitHub page)
-  and apply it as for an update. Restore the data folder from the backup if the newer version changed it.
+  `ghcr.io/plainthreatlabs/curator:1.0.0`, without a `v`; the versions are listed under **Packages** on the
+  GitHub page) and apply it as for an update. Restore the data folder from the backup if the newer version
+  changed it. A version in place of `latest` also keeps you on that version: an update then needs the new
+  number in the image line.
 - **Remove:** first take the age labels off, if you used age groups (`--remove-age-labels`, under
   [Commands](#commands)). Then run `docker compose down` in the folder with `compose.yaml` and delete the
   folder (on a NAS, delete the project or stack, and the `curator-data` volume if you don't want to keep
   it). On Unraid, remove the container on the **Docker** tab and delete `/mnt/user/appdata/curator`. The
-  downloaded image stays until you delete it too: `docker image rm ghcr.io/plainthreatlabs/curator`, or
-  in Docker Desktop's **Images**. Curator leaves its other marks on your media
+  downloaded image stays until you delete it too: `docker image rm ghcr.io/plainthreatlabs/curator` (add
+  `:` and the version if your image line has one), or in Docker Desktop's **Images**. Curator leaves its other marks on your media
   server: the `ai-kids` / `ai-not-kids` labels, the Most Watched collections and any `Parent tip:` lines in
   summaries. Remove those by hand if you don't want them. Titles stay in the folders Curator moved them to.
 
