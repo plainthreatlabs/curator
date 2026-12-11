@@ -34,7 +34,11 @@ A release image is published only after the tests pass on the tagged commit (`.g
 
 - The container runs as a non-root user (uid 911). The example Compose file drops all capabilities, sets
   `no-new-privileges`, makes the root filesystem read-only and publishes the page on localhost only.
-- The base image, the Python packages and the GitHub Actions are pinned to exact versions.
+- Wrong page logins and wrong page codes are slowed down. A password saved on the setup page is kept in
+  `settings.json` only as a salted hash; one saved as typed by a version before 1.1.1 is turned into a hash
+  when Curator starts.
+- The base image is pinned to an exact version tag (not a digest), the four Python packages Curator installs
+  to exact versions (the packages they pull in are not pinned), and the GitHub Actions to commit hashes.
 
 ## What is not covered
 

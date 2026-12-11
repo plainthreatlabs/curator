@@ -1,50 +1,27 @@
-"""Curator: decides which titles are OK for the kids, keeps them in the Kids Movies / Kids TV
-libraries, and builds the Most Watched lists.
+"""Curator: keeps a separate Kids library on Plex, Jellyfin or Emby, and builds the Most Watched lists.
 
-Runs nightly inside its own container. Everything about your setup comes from environment variables
-(server addresses, keys, library names) and one text file with your family's rules (POLICY_FILE). Started
-with no media server set, it serves a setup page instead (firstrun.py) that asks for the basics, tests them
-and saves them to settings.json in the data folder.
+Runs nightly in its own container. Settings come from environment variables, or from settings.json in the
+data folder, which the setup page writes (firstrun.py; served instead of the nightly work until a media
+server is set). Your family's rules are a plain-text file (POLICY_FILE). Server differences are in
+mediaserver.py: tags stand in for labels on Jellyfin and Emby.
 
-It works on Plex, Jellyfin or Emby (mediaserver.py): the kids decisions, your labels, the moves, the parent
-tips and the decide page are the same on all three, with tags standing in for labels on Jellyfin and Emby.
-So are the match check and the logo check, which start on preview on Jellyfin and Emby. The leak sweep and
-Most Watched use Plex's own features (and Tautulli), so they run on Plex only. The steps below are written
-for Plex.
+Each night, for movies and then for shows:
+- The match check (fix_matches): a title matched to a different movie/show than Radarr/Sonarr have for its
+  folder is re-matched. MATCH_FIX=live|preview|off, at most MAX_MATCH_FIXES_PER_RUN a night.
+- Kids decisions: every title gets one label, ai-kids or ai-not-kids. Who decides is JUDGE: claude (Claude,
+  following the rules file, within MONTHLY_BUDGET_USD), llm (a model you run) or rules (ratings and genres,
+  no model). Only public facts about a title are sent to a model; each answer is kept in decisions.json and
+  asked again only when those facts change. Unsure titles wait on the decide page. Your own kids / not-kids
+  labels always win.
+- Moves: Radarr / Sonarr move titles whose decision changed between the main folder and the kids folder.
+  MOVES=live|preview, at most MAX_MOVES_PER_RUN a night.
+- The logo check (check_logos, needs Claude): a title logo that names another title is replaced from the
+  server's choices. LOGO_CHECK=live|preview|off.
+- Plex only: the leak sweep, and Most Watched collections ranked from Tautulli's history by the number of
+  different days a title was watched.
+Once a week an email sums up the week, with a link to the decide page.
 
-Last, the logo check (check_logos): each title's clear logo is shown to Claude, and one that names another
-   title is swapped for a correct one from the server's choices. LOGO_CHECK=live|preview|off.
-   `python curator.py --logos`.
-
-Before anything else, the match check (fix_matches): titles matched to a different movie/show than
-   Radarr/Sonarr have for that folder are re-matched (titles Plex merged by mistake are split first).
-   MATCH_FIX=preview only lists them; at most MAX_MATCH_FIXES_PER_RUN a night. `python curator.py --matches`.
-
-0. Kids libraries. Kids titles live in Movies/_Kids and TV Shows/_Kids, which the Plex libraries "Kids Movies"
-   and "Kids TV" point at (the main libraries ignore _Kids). Each night Curator asks Radarr / Sonarr to move
-   titles whose kids decision changed (or that just arrived) between the main folder and _Kids. Same drive and
-   same container mount, so a move is a rename. MOVES=preview lists the moves without doing them; at most
-   MAX_MOVES_PER_RUN a night. Your kids / not-kids labels are remembered (overrides.json) and put back on the
-   new Plex item after a move.
-
-1. Kids decisions. Every movie and show gets exactly one label:
-     ai-kids       suitable for your children
-     ai-not-kids   not suitable
-   Titles rated PG-13 / TV-14 / R / NC-17 / TV-MA are ai-not-kids without asking anyone. Everything else is
-   sent to Claude (Haiku) with only public facts about the title: title, year, rating, genres, studio,
-   synopsis and TMDb keywords. Nothing about the household, viewing or this network is sent. Each title is
-   sent once; the answer is kept in /data/decisions.json and only asked again if those facts change.
-   Your own Plex labels always win: "kids" puts a title in the Kids library, "not-kids" keeps it out.
-
-2. Most Watched. Reads Tautulli's history for the last 90 days and ranks titles by the number of different
-   days they were watched (so 6 plays of Balloon Day in one afternoon count once), then plays, then most recent.
-   Kids and grown-up titles go to separate collections, which this script creates and keeps in order.
-
-3. Weekly email (Sundays): counts for the week (decisions, moves, fixes, spend) and how many unsure calls wait
-   on the decide page, with a link to it.
-
-MODE=preview writes what would be sent to Claude to /data/preview.jsonl and changes nothing (no Claude
-calls, no Plex changes). MODE=live does the work. Run once now: `python curator.py --once`.
+MODE=preview (the default) lists what would happen and changes nothing. `python curator.py --once` runs now.
 """
 
 import base64
@@ -182,11 +159,19 @@ DATA = ENV.get("DATA_DIR", "/data")
 
 # The decide page. PAGE_URL is its address as you open it, for the link in the weekly email. With
 # PAGE_PASSWORD set, the page asks for that login (HTTP Basic); without one it asks for a code from the log.
+# A password saved on the setup page is kept as a hash (PAGE_PASSWORD_HASH) and takes the place of PAGE_PASSWORD.
 # /health and /metrics stay open: they show only counts and change nothing. The pages answer to an IP
 # address, localhost, a home name (firstrun.HOME_NAMES), the name in PAGE_URL and those in PAGE_HOSTS.
 PAGE_PORT = int(ENV.get("PAGE_PORT", "8080"))
 PAGE_URL = ENV.get("PAGE_URL", "")
-PAGE_USER, PAGE_PASSWORD = ENV.get("PAGE_USER", "curator"), ENV.get("PAGE_PASSWORD", "")
+PAGE_USER = ENV.get("PAGE_USER", "curator")
+PAGE_HASH = SAVED.get("PAGE_PASSWORD_HASH", "")
+PAGE_PASSWORD = "" if PAGE_HASH else ENV.get("PAGE_PASSWORD", "")
+PAGE_LOGIN = bool(PAGE_HASH or PAGE_PASSWORD)
+LOGIN_WAIT = 2.0                        # after a wrong login, before the next one is looked at
+_login_lock = threading.Lock()          # one login checked at a time, so a flood can't guess faster
+_login_queue = threading.BoundedSemaphore(8)
+_good_logins = set()                    # logins that matched, so the slow hash runs once per login
 PAGE_HOSTS = firstrun.page_hosts(ENV)
 
 
@@ -432,9 +417,9 @@ def sweep_loop():
             set_status(last_sweep_ok=0)
 
 
-# live: fix wrong matches; preview: list them; off. On Jellyfin and Emby the check is newer and starts on
-# preview, so an update never begins changing a server that hasn't asked for it.
-MATCH_FIX = ENV.get("MATCH_FIX", "live" if IS_PLEX else "preview")
+# live: fix wrong matches; preview: list them; off. Preview unless set (on Plex too, since 1.1.1), so nothing
+# changes on a server that hasn't asked for it.
+MATCH_FIX = ENV.get("MATCH_FIX", "preview")
 MAX_MATCH_FIXES = int(ENV.get("MAX_MATCH_FIXES_PER_RUN", "10"))
 
 
@@ -518,8 +503,8 @@ def fix_matches(lists=None):
     return found
 
 
-# live: replace wrong title logos; preview: list them; off. Like MATCH_FIX, preview unless set on Jellyfin and Emby.
-LOGO_CHECK = ENV.get("LOGO_CHECK", "live" if IS_PLEX else "preview")
+# live: replace wrong title logos; preview: list them; off. Like MATCH_FIX, preview unless set.
+LOGO_CHECK = ENV.get("LOGO_CHECK", "preview")
 MAX_LOGO_FIXES = int(ENV.get("MAX_LOGO_FIXES_PER_RUN", "20"))
 LOGO_PROMPT = """You check title logos (the stylized title text media players show over a movie's or show's \
 backdrop). You get one logo image and the title it is supposed to belong to. Say what text the logo shows, and \
@@ -1061,14 +1046,24 @@ def rank_most_watched(section_keys, type_num):
     return [(rk, len(s["days"]), s["plays"]) for rk, s in ranked if len(s["days"]) >= MIN_DAYS[type_num]]
 
 
+# In every Most Watched summary Curator writes, so an empty list removes only a collection Curator made, and
+# never one of the same name that someone made by hand.
+MOST_WATCHED_MARK = "watched on the most different days"
+
+
 def sync_collection(machine, section_key, type_num, title, rating_keys, summary):
     uri = lambda ids: f"server://{machine}/com.plexapp.plugins.library/library/metadata/{','.join(ids)}"
     existing = next((c for c in plex(f"/library/sections/{section_key}/collections").get("Metadata") or []
                      if c.get("title") == title), None)
     if not rating_keys:
-        if existing and MODE == "live":
-            plex(f"/library/metadata/{existing['ratingKey']}", "DELETE")
-        return "empty" + (", removed" if existing else "")
+        if not existing:
+            return "empty"
+        if MOST_WATCHED_MARK not in (existing.get("summary") or ""):
+            return "empty; the collection of this name was not made by Curator, so it stays"
+        if MODE != "live":
+            return "empty, would be removed"
+        plex(f"/library/metadata/{existing['ratingKey']}", "DELETE")
+        return "empty, removed"
     if MODE != "live":
         return f"would hold {len(rating_keys)}"
     if existing:
@@ -1291,9 +1286,9 @@ def run_once():
             n = TOP_N[type_num]
             what = "movies" if type_num == 1 else "shows"
             log(f"  {g['coll_kids']}: " + sync_collection(machine, secs["kids"], type_num, g["coll_kids"], kids[:n],
-                f"The kids' favorite {what}: watched on the most different days in the last {WATCH_DAYS} days."))
+                f"The kids' favorite {what}: {MOST_WATCHED_MARK} in the last {WATCH_DAYS} days."))
             log(f"  {g['coll_grown']}: " + sync_collection(machine, secs["main"], type_num, g["coll_grown"], grown[:n],
-                f"The most watched grown-up {what}: watched on the most different days in the last {WATCH_DAYS} days."))
+                f"The most watched grown-up {what}: {MOST_WATCHED_MARK} in the last {WATCH_DAYS} days."))
         else:
             log("  TAUTULLI_URL / TAUTULLI_KEY not set: Most Watched skipped")
 
@@ -1596,18 +1591,36 @@ def metrics_text():
 
 
 def basic_ok(header):
-    """True when `header` is the right HTTP Basic login. Never true without a PAGE_PASSWORD: the code from the
-    log guards the page then (DecideHandler.login_needed)."""
-    if not PAGE_PASSWORD:
+    """True when `header` is the right HTTP Basic login. Never true without a page password: the code from the
+    log guards the page then (DecideHandler.login_needed). A wrong login holds the next one back for LOGIN_WAIT
+    seconds, and a flood beyond that is refused unread, so guessing can't go faster by sending more at once."""
+    if not PAGE_LOGIN or not (header or "").startswith("Basic "):
         return False
-    if not (header or "").startswith("Basic "):
+    digest = hashlib.sha256(header.encode()).digest()
+    if digest in _good_logins:
+        return True
+    if not _login_queue.acquire(blocking=False):
         return False
+    try:
+        with _login_lock:
+            if _login_matches(header):
+                _good_logins.add(digest)
+                return True
+            time.sleep(LOGIN_WAIT)
+            return False
+    finally:
+        _login_queue.release()
+
+
+def _login_matches(header):
     try:
         user, _, password = base64.b64decode(header[6:], validate=True).decode("utf-8").partition(":")
     except ValueError:
         return False
-    # both compared in full, so the time taken doesn't show which one was wrong
-    return hmac.compare_digest(user.encode(), PAGE_USER.encode()) & hmac.compare_digest(password.encode(), PAGE_PASSWORD.encode())
+    # both checked in full, so the time taken doesn't show which one was wrong
+    pw_ok = (hmac.compare_digest(password.encode(), PAGE_PASSWORD.encode()) if PAGE_PASSWORD
+             else pk.password_ok(password, PAGE_HASH))
+    return bool(hmac.compare_digest(user.encode(), PAGE_USER.encode()) & pw_ok)
 
 
 def _settings_code_hint():
@@ -1632,7 +1645,7 @@ def _restart_after_save():
 # no page password it asks for a code from the log instead, and so does the decide page: a click there changes
 # the library, so it is never open to whoever can reach the port.
 SETTINGS = firstrun.Flow(lambda: firstrun.Wizard.reopen(DATA, MODEL, ENV), settings=True, guard=_run_lock,
-                         code=None if PAGE_PASSWORD else firstrun.new_code(), on_code=_settings_code_hint,
+                         code=None if PAGE_LOGIN else firstrun.new_code(), on_code=_settings_code_hint,
                          menu=lambda: menu("/settings"))
 
 
@@ -1901,7 +1914,7 @@ class DecideHandler(pk.PageHandler):
         """Replies and returns True unless this request may use the pages: the page login, or with no page
         password the code from the log. `ask` says which code page to show ("page" or "settings"); without it
         the answer is a plain 401, for the decide page's script."""
-        if PAGE_PASSWORD:
+        if PAGE_LOGIN:
             if basic_ok(self.headers.get("Authorization")):
                 return False
             self.reply(401, "login needed", headers={"WWW-Authenticate": 'Basic realm="Curator", charset="UTF-8"'})
@@ -1935,7 +1948,7 @@ class DecideHandler(pk.PageHandler):
         path = self.path.split("?")[0]
         if firstrun.refused_host(self, PAGE_HOSTS):
             return
-        if PAGE_PASSWORD and self.login_needed():
+        if PAGE_LOGIN and self.login_needed():
             return
         # Only this page may post: another site open in a browser on the LAN must not change labels.
         form = firstrun.read_form(self)
@@ -2013,7 +2026,9 @@ def serve_page():
     if SAVED:
         threading.Thread(target=_restart_after_save, daemon=True).start()
     log(f"decide page on :{PAGE_PORT}" + (f" ({PAGE_URL})" if PAGE_URL else "")
-        + (", login needed" if PAGE_PASSWORD else ""))
+        + (", login needed" if PAGE_LOGIN else ""))
+    if PAGE_PASSWORD and len(PAGE_PASSWORD) < 10:
+        log("the page password (PAGE_PASSWORD) is shorter than 10 characters: use a longer one, as the setup page asks")
 
 
 # ---------------------------------------------------------------- weekly email

@@ -11,8 +11,11 @@ and the page holds the detail and any actions. Both use the look below, so every
 
 Emails use inline styles only (mail clients drop <style>); pages may add their own CSS with page(css=...).
 """
+import hashlib
+import hmac
 import os
 import re
+import secrets
 import smtplib
 import ssl
 import sys
@@ -184,6 +187,27 @@ def setup_code_hint(app, container, what="setup"):
                 "Where to find the log")
 
 
+# ---------------------------------------------------------------- passwords
+
+def hash_password(password, iterations=200_000):
+    """A salted PBKDF2 hash to save in place of a page password."""
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
+    return f"pbkdf2_sha256${iterations}${salt.hex()}${dk.hex()}"
+
+
+def password_ok(password, stored):
+    """True when `password` matches a hash_password() result. False for anything malformed."""
+    try:
+        algo, n, salt, want = stored.split("$")
+        n, salt = int(n), bytes.fromhex(salt)
+    except (AttributeError, ValueError):
+        return False
+    if algo != "pbkdf2_sha256" or not 1000 <= n <= 5_000_000:
+        return False
+    return hmac.compare_digest(hashlib.pbkdf2_hmac("sha256", password.encode(), salt, n).hex(), want)
+
+
 # ---------------------------------------------------------------- email
 
 def email_html(title, sub, body, button_to=None):
@@ -330,7 +354,7 @@ SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DEN
 
 
 class PageHandler(BaseHTTPRequestHandler):
-    """Base for a report page's handler: reply() helper, quiet logging, and GET /health for the blackbox probe.
+    """Base for a report page's handler: reply() helper, quiet logging, and GET /health for a health check or uptime monitor.
     Subclasses implement get(path) and, if needed, do_POST."""
 
     def log_message(self, *a):

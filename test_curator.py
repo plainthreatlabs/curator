@@ -102,7 +102,7 @@ class Server(unittest.TestCase):
         self.assertEqual((c.MATCH_FIX, c.LOGO_CHECK), ("preview", "preview"))   # newer here: nothing changes unasked
         c = reloaded(PLEX_URL="http://plex.example:32400", PLEX_TOKEN="t", PLEX_LANGUAGE="de-DE")
         self.assertEqual((c.NAME, c.IS_PLEX), ("Plex", True))
-        self.assertEqual((c.MATCH_FIX, c.LOGO_CHECK, c.SERVER.language), ("live", "live", "de-DE"))
+        self.assertEqual((c.MATCH_FIX, c.LOGO_CHECK, c.SERVER.language), ("preview", "preview", "de-DE"))
         self.assertIn("(TMDb, Plex)", c.SYSTEM_PROMPT)
         self.assertEqual((c.LABEL_FORCE_YES, c.LABEL_FORCE_NO), ("kids", "not-kids"))
         self.assertEqual(reloaded(EMBY_URL="http://e", EMBY_API_KEY="k", LABEL_KIDS="Family").LABEL_FORCE_YES, "family")
@@ -333,7 +333,9 @@ class Login(unittest.TestCase):
         self.assertIn('action="/code"', a.sent[1])
         a = Asked(cookie="curator_settings=0000-0000")
         self.assertTrue(curator.DecideHandler.login_needed(a))
-        a = Asked(cookie=f"curator_settings={curator.SETTINGS.code}")
+        a = Asked(cookie=f"curator_settings={curator.SETTINGS.code}")      # the code itself is not the cookie
+        self.assertTrue(curator.DecideHandler.login_needed(a))
+        a = Asked(cookie=f"curator_settings={curator.SETTINGS.token}")
         self.assertFalse(curator.DecideHandler.login_needed(a))
         self.assertIsNone(a.sent)
 
@@ -348,12 +350,38 @@ class Login(unittest.TestCase):
 
     def test_password_needed_when_set(self):
         c = reloaded(PAGE_PASSWORD="s3cret:with-colon")
+        c.LOGIN_WAIT = 0
         self.assertTrue(c.basic_ok(self.header("curator", "s3cret:with-colon")))
         self.assertFalse(c.basic_ok(self.header("curator", "wrong")))
         self.assertFalse(c.basic_ok(self.header("other", "s3cret:with-colon")))
         self.assertFalse(c.basic_ok(None))
         self.assertFalse(c.basic_ok("Basic not-base64!"))
         self.assertFalse(c.basic_ok("Bearer abc"))
+
+    def test_wrong_logins_are_slowed_down_and_a_flood_is_refused_unread(self):
+        c = reloaded(PAGE_PASSWORD="long enough")
+        c.LOGIN_WAIT = 0.3
+        start = time.monotonic()
+        self.assertFalse(c.basic_ok(self.header("curator", "wrong guess")))
+        self.assertGreaterEqual(time.monotonic() - start, 0.3)
+        for _ in range(8):                                                      # every place in the queue taken
+            c._login_queue.acquire()
+        try:
+            self.assertFalse(c.basic_ok(self.header("curator", "long enough")))
+        finally:
+            for _ in range(8):
+                c._login_queue.release()
+        self.assertTrue(c.basic_ok(self.header("curator", "long enough")))
+
+    def test_a_password_saved_on_the_setup_page_is_checked_by_its_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "settings.json"), "w", encoding="utf-8") as f:
+                json.dump({"PAGE_PASSWORD_HASH": pk.hash_password("saved password")}, f)
+            c = reloaded(DATA_DIR=d, PAGE_PASSWORD="from the environment")
+            c.LOGIN_WAIT = 0
+            self.assertTrue(c.PAGE_LOGIN)
+            self.assertTrue(c.basic_ok(self.header("curator", "saved password")))
+            self.assertFalse(c.basic_ok(self.header("curator", "from the environment")))   # the saved one wins
 
 
 class FakeBudget:
@@ -542,14 +570,14 @@ class MostWatched(unittest.TestCase):
     def tearDown(self):
         importlib.reload(curator)
 
-    def sync(self, current, wanted, summary="s"):
-        c = reloaded(MODE="live")
+    def sync(self, current, wanted, summary="s", has="s", mode="live"):
+        c = reloaded(MODE=mode)
         calls = []
 
         def plex(path, method="GET", **params):
             calls.append((method, path))
             if path.endswith("/collections") and method == "GET":
-                return {"Metadata": [{"title": "Top", "ratingKey": "9", "summary": "s"}]}
+                return {"Metadata": [{"title": "Top", "ratingKey": "9", "summary": has}]}
             if path.endswith("/children"):
                 return {"Metadata": [{"ratingKey": rk} for rk in current]}
             return {}
@@ -565,6 +593,13 @@ class MostWatched(unittest.TestCase):
             result, writes = self.sync(current, wanted, summary)
             self.assertEqual(result, "2 titles")
             self.assertIn(("PUT", "/library/collections/9/items/1/move"), writes)
+
+    def test_an_empty_list_removes_only_a_collection_curator_made(self):
+        ours = f"The kids' favorite movies: {curator.MOST_WATCHED_MARK} in the last 90 days."
+        self.assertEqual(self.sync(["1"], [], has=ours), ("empty, removed", [("DELETE", "/library/metadata/9")]))
+        self.assertEqual(self.sync(["1"], [], has=ours, mode="preview"), ("empty, would be removed", []))
+        result, writes = self.sync(["1"], [], has="My own picks")
+        self.assertEqual((result.split(";")[0], writes), ("empty", []))
 
     def test_a_title_that_left_is_removed_and_the_rest_stays_as_it_is(self):
         self.assertEqual(self.sync(["1", "2", "3"], ["1", "2"]), ("2 titles", [("DELETE", "/library/collections/9/items/3")]))

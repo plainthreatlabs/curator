@@ -8,6 +8,10 @@ uncertain ones for you to settle on a small web page. Claude makes the calls, fo
 plain language. It also runs for free, with a model on your own machine or with no model at all; see
 [Who decides](#who-decides).
 
+It starts in preview: it lists what it would do and changes nothing on your server until you switch it to
+live. The setup page picks the free Simple rules unless you choose Claude, and with Claude it stops at a
+monthly budget you set (US$1 unless you change it).
+
 <img src="docs/images/decide.png" width="520" alt="Curator's page: three titles waiting, each with a For kids and a Not for kids button">
 
 It is a small Python program in one container. It is not affiliated with Plex, Jellyfin, Emby, Anthropic,
@@ -116,6 +120,10 @@ tags of that item then stop updating).
   `ai-kids` / `ai-not-kids` on the server.
 - Optional: Tautulli (Most Watched), a TMDb API key (keywords), an SMTP account (weekly email).
 - Docker, on any machine on the same network: a PC or Mac with Docker Desktop, a NAS, Unraid or Linux.
+
+Tested on Linux, on Docker Desktop for Windows and for an Intel Mac, and on a QNAP NAS, with Plex, Jellyfin
+and Emby. Apple silicon, Unraid, Synology, TrueNAS and Portainer should work the same way but have not been
+tried; a report in the issues, good or bad, is welcome.
 
 ## Folder layout
 
@@ -329,7 +337,7 @@ expose it to the internet. The example Compose file binds it to `127.0.0.1`. To 
 at home, publish the port on your LAN address and set `PAGE_PASSWORD`; it then asks for a login (HTTP Basic,
 so put it behind HTTPS if anyone else is on the network). Without a password the page asks for a **page
 code** instead: Curator prints it to its log when the code page is opened (`docker compose logs curator`),
-and makes a new one each time it starts. Wrong codes are slowed down. `/health`, `/metrics` and the logo
+and makes a new one each time it starts. Wrong codes and wrong logins are slowed down. `/health`, `/metrics` and the logo
 (`/favicon.ico`) stay open without a login because they show only counts or the logo and change nothing.
 
 The page answers when you open it by IP address, as `localhost`, by a name without a dot (`nas`) or by a home
@@ -343,8 +351,8 @@ are refused, which keeps a web page elsewhere from reaching Curator through your
 |---|---|---|
 | `MODE` | `preview` | `live` asks Claude (or your model) and labels titles on the server; see [Going live](docs/going-live.md) |
 | `MOVES` | `preview` | `live` moves titles through Radarr/Sonarr |
-| `MATCH_FIX` | `live` on Plex, `preview` on Jellyfin and Emby | `live`, `preview` or `off` (the setup page saves `preview` unless you choose). Does not wait for `MODE` |
-| `LOGO_CHECK` | `live` on Plex, `preview` on Jellyfin and Emby | `live`, `preview` or `off` (the setup page saves `preview` unless you choose). Needs Claude and `MODE=live` |
+| `MATCH_FIX` | `preview` | `live`, `preview` or `off` (the setup page saves `preview` unless you choose). Does not wait for `MODE` |
+| `LOGO_CHECK` | `preview` | `live`, `preview` or `off` (the setup page saves `preview` unless you choose). Needs Claude and `MODE=live` |
 | `PARENT_NOTES` | `0` | `1` writes parent tips into the summaries |
 | `AGE_GROUPS` | empty | ages with commas between them, e.g. `4,7,10`: one age label per kids title; see [Age groups](docs/age-groups.md) |
 | `AGE_LABELS` | `preview` | `preview` lists the groups on the Age groups page; `live` writes the labels |

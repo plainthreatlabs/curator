@@ -104,7 +104,7 @@ import pagekit as pk  # noqa: E402
 # A click is remembered in the temporary folder and goes no further.
 curator.set_force_label = lambda key, library, label: [{"id": key, "ids": {}, "labels": []}]
 curator.apply_now = lambda key, d, label, found: "demo: nothing was moved"
-curator.SETTINGS = firstrun.Flow(lambda: filled(DATA, settings=True), settings=True)
+curator.SETTINGS = firstrun.Flow(lambda: filled(DATA, settings=True), settings=True, menu=lambda: curator.menu("/settings"))
 
 
 def pretend(what):

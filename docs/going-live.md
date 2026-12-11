@@ -26,9 +26,7 @@ Things to know before you start:
 - **`MOVES` and `MATCH_FIX` do not wait for `MODE`.** With `MOVES` on live, every title Curator already has a
   call for is moved even while `MODE` is on preview: titles you labelled yourself, titles judged earlier,
   and, with Simple, every title the rules decide. With `MATCH_FIX` on live, wrong matches are fixed even while `MODE`
-  is on preview. The setup page and `.env.example` put both on preview. If you set Curator up another way
-  on Plex and never set `MATCH_FIX`, it is on live from the first run: set `MATCH_FIX=preview` if you want
-  to look first.
+  is on preview. Both are on preview unless you set them.
 - **Three things have no preview**, because they are your own action or a repair:
   - A button on the decide page labels the title at once (and moves it, when `MOVES` is live).
   - A group you choose on the Age groups page is labelled at once.

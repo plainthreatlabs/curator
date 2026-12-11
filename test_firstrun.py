@@ -224,7 +224,9 @@ class Steps(unittest.TestCase):
         self.assertEqual(self.w.v["RADARR_KEY"], "rk")
         self.w.options({"tz": "Europe/Berlin", "password": "long enough", "password2": "long enough"})
         self.w.skip("options")
-        self.assertEqual((self.w.v["TZ"], self.w.v["PAGE_PASSWORD"]), ("Europe/Berlin", "long enough"))
+        self.assertEqual(self.w.v["TZ"], "Europe/Berlin")
+        self.assertTrue(fr.pk.password_ok("long enough", self.w.v["PAGE_PASSWORD_HASH"]))
+        self.assertNotIn("PAGE_PASSWORD", self.w.v)                         # only its hash is kept
         # a setting from the environment that the page wouldn't take isn't saved by a skip either
         w = fr.Wizard(self.dir.name, "m", {"MATCH_FIX": "sometimes"})
         w.kind = "plex"
@@ -403,19 +405,20 @@ class Steps(unittest.TestCase):
                 self.w.options(bad)
         self.assertEqual(self.w.options({}), "advanced")                              # everything left as it is
         self.assertEqual((self.w.v["TZ"], self.w.v["RUN_AT"], self.w.v["PARENT_NOTES"]), ("UTC", "02:15", "0"))
-        self.assertNotIn("PAGE_PASSWORD", self.w.v)
+        self.assertNotIn("PAGE_PASSWORD_HASH", self.w.v)
         self.w.options({"tz": "Europe/Berlin", "run_at": "3:05", "password": "long enough", "password2": "long enough", "notes": "1", "tmdb": " t1 ",
                         "tautulli_url": "tautulli.example.com:8181", "tautulli_key": "tk"})
-        self.assertEqual((self.w.v["TZ"], self.w.v["RUN_AT"], self.w.v["PAGE_PASSWORD"], self.w.v["PARENT_NOTES"]),
-                         ("Europe/Berlin", "03:05", "long enough", "1"))
+        self.assertEqual((self.w.v["TZ"], self.w.v["RUN_AT"], self.w.v["PARENT_NOTES"]), ("Europe/Berlin", "03:05", "1"))
+        saved_hash = self.w.v["PAGE_PASSWORD_HASH"]
+        self.assertTrue(fr.pk.password_ok("long enough", saved_hash))
         self.assertEqual(self.asked[-2:], [("tmdb", "t1"), ("tautulli", "http://tautulli.example.com:8181", "tk")])
         # keys left empty are kept, and not tested again where nothing was typed
         self.w.options({"tautulli_url": "http://tautulli.example.com:8181"})
-        self.assertEqual((self.w.v["PAGE_PASSWORD"], self.w.v["TMDB_KEY"], self.w.v["TAUTULLI_KEY"]), ("long enough", "t1", "tk"))
+        self.assertEqual((self.w.v["PAGE_PASSWORD_HASH"], self.w.v["TMDB_KEY"], self.w.v["TAUTULLI_KEY"]), (saved_hash, "t1", "tk"))
         self.assertEqual(self.asked[-1], ("tautulli", "http://tautulli.example.com:8181", "tk"))
         # ticked away, or the address emptied
         self.w.options({"password_off": "1", "password": "abc", "tmdb_off": "1"})     # stray text in a box: still removed
-        self.assertNotIn("PAGE_PASSWORD", self.w.v)
+        self.assertNotIn("PAGE_PASSWORD_HASH", self.w.v)
         self.assertEqual((self.w.v["TMDB_KEY"], self.w.v["TAUTULLI_URL"], self.w.v["TAUTULLI_KEY"]), ("", "", ""))
 
     def test_age_groups(self):
@@ -649,7 +652,9 @@ class TheFlow(Steps):
         self.assertIn("restarting with the new settings", p.sent[1])
         self.assertTrue(flow.finished.is_set() and real.locked())           # held until the restart
         got = fr.saved(self.dir.name)
-        self.assertEqual((got["RUN_AT"], got["PAGE_PASSWORD"], got["RADARR_KEY"]), ("04:30", "long enough", "rk"))
+        self.assertEqual((got["RUN_AT"], got["RADARR_KEY"]), ("04:30", "rk"))
+        self.assertTrue(fr.pk.password_ok("long enough", got["PAGE_PASSWORD_HASH"]))
+        self.assertNotIn("long enough", open(os.path.join(self.dir.name, fr.FILE), encoding="utf-8").read())
 
     def test_wrong_codes_are_slowed_down(self):
         flow = fr.Flow(lambda: self.w, code="ab12-cd34")
@@ -673,9 +678,22 @@ class TheFlow(Steps):
 
     def test_a_broken_cookie_is_no_way_in(self):
         flow = fr.Flow(lambda: self.w, code="ab12-cd34")
-        for cookie in ("", "curator_setup=", "curator_setup=ab12-cd35", 'curator_setup="', "other=ab12-cd34"):
+        # the code itself is no cookie: only the long token a right code hands out, so the cookie is no way
+        # round the slowed-down code form
+        for cookie in ("", "curator_setup=", "curator_setup=ab12-cd35", 'curator_setup="', "other=ab12-cd34",
+                       "curator_setup=ab12-cd34", f"other={flow.token}"):
             self.assertFalse(flow.allowed(Page(cookie=cookie)), cookie)
-        self.assertTrue(flow.allowed(Page(cookie="curator_setup=ab12-cd34")))
+        self.assertGreaterEqual(len(flow.token), 40)
+        self.assertTrue(flow.allowed(Page(cookie=f"curator_setup={flow.token}")))
+
+    def test_a_password_saved_as_typed_is_turned_into_a_hash(self):
+        fr.write(self.dir.name, {"PLEX_URL": "http://plex.example.com:32400", "PAGE_PASSWORD": "long enough"})
+        got = fr.saved(self.dir.name)
+        self.assertNotIn("PAGE_PASSWORD", got)
+        self.assertTrue(fr.pk.password_ok("long enough", got["PAGE_PASSWORD_HASH"]))
+        on_disk = fr.saved(self.dir.name)                                     # written back: read again, the same
+        self.assertEqual(on_disk, got)
+        self.assertNotIn("long enough", open(os.path.join(self.dir.name, fr.FILE), encoding="utf-8").read())
 
     def test_settings_without_a_password_ask_for_a_code(self):
         self.walk()

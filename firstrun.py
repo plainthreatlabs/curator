@@ -157,7 +157,20 @@ def saved(data_dir):
             data = json.load(f)
     except (OSError, ValueError):
         return {}
-    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    data = {str(k): str(v) for k, v in data.items()}
+    if "PAGE_PASSWORD" in data:
+        # Before 1.1.1 the page password was saved as typed. Keep only its hash from now on. If the file
+        # can't be rewritten here, the hash is still the one in use, and the next save writes it.
+        plain = data.pop("PAGE_PASSWORD")
+        if plain:
+            data["PAGE_PASSWORD_HASH"] = pk.hash_password(plain)
+        try:
+            write(data_dir, data)
+        except OSError:
+            pass
+    return data
 
 
 def write(data_dir, values):
@@ -612,9 +625,9 @@ class Wizard:
                               "to skip it.")
             check_tautulli(url, key)
         if form.get("password_off"):
-            self.v.pop("PAGE_PASSWORD", None)
+            self.v.pop("PAGE_PASSWORD_HASH", None)
         elif password:
-            self.v["PAGE_PASSWORD"] = password
+            self.v["PAGE_PASSWORD_HASH"] = pk.hash_password(password)
         self.v.update({"TZ": tz, "RUN_AT": f"{int(at[1]):02d}:{at[2]}", "TMDB_KEY": tmdb,
                        "AGE_GROUPS": ",".join(map(str, groups)),
                        "PARENT_NOTES": "1" if form.get("notes") else "0", "TAUTULLI_URL": url, "TAUTULLI_KEY": key})
@@ -904,7 +917,7 @@ def render(w, step, error="", form=None):
         return form_page(w, step, inner, "Test and continue", error)
     if step == "options":
         name = KINDS[w.kind][0].name
-        have = bool(w.v.get("PAGE_PASSWORD"))
+        have = bool(w.v.get("PAGE_PASSWORD_HASH"))
         zones = "".join(f'<option value="{esc(z)}">' for z in sorted(zoneinfo.available_timezones()))
         inner = (field("Password for Curator's page", "password", "",
                        "Recommended. At least 10 characters. The page then asks for a login: user <code>"
@@ -983,7 +996,7 @@ def render(w, step, error="", form=None):
                  ("Children", w.v.get("AUDIENCE") or "not said", "claude"),
                  ("Monthly budget", f'${w.v.get("MONTHLY_BUDGET_USD", "1.00")}', "claude")]
     rows += [
-             ("Page password", "saved" if w.v.get("PAGE_PASSWORD") else "set in .env" if w.env.get("PAGE_PASSWORD")
+             ("Page password", "saved" if w.v.get("PAGE_PASSWORD_HASH") else "set in .env" if w.env.get("PAGE_PASSWORD")
               else "none: the page asks for a code from the log", "options"),
              ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}', "options"),
              ("Parent tips in summaries", "yes" if w.val("PARENT_NOTES", "0") == "1" else "no", "options"),
@@ -1057,6 +1070,9 @@ class Flow:
         if not settings:
             self.home, self.prefix = "/", "/setup"
         self.cookie = "curator_settings" if settings else "curator_setup"
+        # What the browser keeps after a right code: a long random token, not the code itself, so guessing
+        # through the cookie is no faster a way in than the slowed-down code form.
+        self.token = secrets.token_urlsafe(32)
         self.lock, self.finished = threading.Lock(), threading.Event()
         self.guess_lock, self.wrong, self.closed_until = threading.Lock(), 0, 0.0
 
@@ -1068,7 +1084,7 @@ class Flow:
         except http.cookies.CookieError:
             return False
         got = jar[self.cookie].value if self.cookie in jar else ""
-        return hmac.compare_digest(got.encode(), self.code.encode())
+        return hmac.compare_digest(got.encode(), self.token.encode())
 
     def try_code(self, given):
         """True for the right code, False for a wrong one, None for a guess that wasn't looked at. After a wrong
@@ -1097,7 +1113,7 @@ class Flow:
         if ok:
             return h.reply(303, "", headers={
                 "Location": to or self.home,
-                "Set-Cookie": f"{self.cookie}={self.code}; HttpOnly; SameSite=Strict; Path=/"})
+                "Set-Cookie": f"{self.cookie}={self.token}; HttpOnly; SameSite=Strict; Path=/"})
         why = ("That isn't the code in the log. Curator makes a new one each time it starts, so use the latest."
                if ok is False else "Too many wrong codes. Wait a moment and try again.")
         h.reply(200 if ok is False else 429, code_page(self.settings, why, page), pk.HTML)
