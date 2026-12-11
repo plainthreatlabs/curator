@@ -367,7 +367,10 @@ class Login(unittest.TestCase):
         for _ in range(8):                                                      # every place in the queue taken
             c._login_queue.acquire()
         try:
-            self.assertFalse(c.basic_ok(self.header("curator", "long enough")))
+            self.assertIsNone(c.basic_ok(self.header("curator", "long enough")))       # busy, not wrong
+            a = Asked(auth=self.header("curator", "long enough"))
+            self.assertTrue(c.DecideHandler.login_needed(a))
+            self.assertEqual(a.sent[0], 503)
         finally:
             for _ in range(8):
                 c._login_queue.release()

@@ -1593,14 +1593,14 @@ def metrics_text():
 def basic_ok(header):
     """True when `header` is the right HTTP Basic login. Never true without a page password: the code from the
     log guards the page then (DecideHandler.login_needed). A wrong login holds the next one back for LOGIN_WAIT
-    seconds, and a flood beyond that is refused unread, so guessing can't go faster by sending more at once."""
+    seconds, and a flood beyond that is refused unread (None), so guessing can't go faster by sending more at once."""
     if not PAGE_LOGIN or not (header or "").startswith("Basic "):
         return False
     digest = hashlib.sha256(header.encode()).digest()
     if digest in _good_logins:
         return True
     if not _login_queue.acquire(blocking=False):
-        return False
+        return None     # also false: too many waiting, refused without being checked
     try:
         with _login_lock:
             if _login_matches(header):
@@ -1915,8 +1915,12 @@ class DecideHandler(pk.PageHandler):
         password the code from the log. `ask` says which code page to show ("page" or "settings"); without it
         the answer is a plain 401, for the decide page's script."""
         if PAGE_LOGIN:
-            if basic_ok(self.headers.get("Authorization")):
+            ok = basic_ok(self.headers.get("Authorization"))
+            if ok:
                 return False
+            if ok is None:      # busy, not wrong: a browser that got 401 would ask for the password again
+                self.reply(503, "too many logins at once: try again in a few seconds", headers={"Retry-After": "5"})
+                return True
             self.reply(401, "login needed", headers={"WWW-Authenticate": 'Basic realm="Curator", charset="UTF-8"'})
             return True
         if SETTINGS.allowed(self):
@@ -2027,6 +2031,8 @@ def serve_page():
         threading.Thread(target=_restart_after_save, daemon=True).start()
     log(f"decide page on :{PAGE_PORT}" + (f" ({PAGE_URL})" if PAGE_URL else "")
         + (", login needed" if PAGE_LOGIN else ""))
+    if PAGE_HASH and ENV.get("PAGE_PASSWORD"):
+        log("the page password saved on the setup page is in use; PAGE_PASSWORD in the environment is ignored")
     if PAGE_PASSWORD and len(PAGE_PASSWORD) < 10:
         log("the page password (PAGE_PASSWORD) is shorter than 10 characters: use a longer one, as the setup page asks")
 
@@ -2130,6 +2136,9 @@ def main():
             f"the same environment variables: {', '.join(sorted(SAVED))}")
     log(f"media server: {NAME}" + ("" if IS_PLEX else "; the leak sweep and Most Watched are Plex-only and are skipped"))
     log(f"match check: {MATCH_FIX}; logo check: {LOGO_CHECK}")
+    if IS_PLEX and not ("MATCH_FIX" in ENV and "LOGO_CHECK" in ENV):
+        log("note: since 1.1.1 the match and logo checks start on preview on Plex too, unless MATCH_FIX and "
+            "LOGO_CHECK are set; set them to live to keep fixing wrong matches and logos")
     if not IS_PLEX and any(g["kids_marker"] for g in GROUPS):
         log(f"note: a kids folder sits inside its main folder. {NAME} can't hide it from the main library the way "
             "Plex can, so kids titles will show in both; put the kids folders beside the main ones "

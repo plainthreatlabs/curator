@@ -168,9 +168,15 @@ def saved(data_dir):
             data["PAGE_PASSWORD_HASH"] = pk.hash_password(plain)
         try:
             write(data_dir, data)
-        except OSError:
-            pass
+        except OSError as e:
+            if not _told_unconverted:
+                _told_unconverted.append(1)
+                print(f"settings.json still holds the page password as typed and can't be rewritten ({e}); "
+                      "it is checked by its hash all the same. Make the data folder writable to clear it.", flush=True)
     return data
+
+
+_told_unconverted = []      # said once per start, however often saved() runs
 
 
 def write(data_dir, values):

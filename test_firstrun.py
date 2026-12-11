@@ -208,7 +208,7 @@ class Steps(unittest.TestCase):
         self.assertEqual(self.w.skip("options"), "advanced")
         self.assertNotIn("TZ", self.w.v)                                      # left to Curator's own start
         self.assertEqual(self.w.skip("advanced"), "review")
-        # the two checks are saved on preview: left out, Curator would start them live on Plex
+        # the two checks are saved on preview, as Curator starts them when they are left out
         self.assertEqual([self.w.v[k] for k in ("MATCH_FIX", "LOGO_CHECK", "MAX_MOVES_PER_RUN", "REPORT_WEEKDAY")],
                          ["preview", "preview", "20", "6"])
         self.assertLessEqual(set(fr.SKIPS), self.w.done)
