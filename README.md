@@ -424,8 +424,10 @@ Updating is in your install guide (each has an **Updating** section).
   and apply it as for an update. Restore the data folder from the backup if the newer version changed it.
 - **Remove:** first take the age labels off, if you used age groups (`--remove-age-labels`, under
   [Commands](#commands)). Then run `docker compose down` in the folder with `compose.yaml` and delete the
-  folder (on a NAS, delete the project or stack, and the `curator-data` volume if you don't want to keep it). On Unraid, remove the container
-  on the **Docker** tab and delete `/mnt/user/appdata/curator`. Curator leaves its other marks on your media
+  folder (on a NAS, delete the project or stack, and the `curator-data` volume if you don't want to keep
+  it). On Unraid, remove the container on the **Docker** tab and delete `/mnt/user/appdata/curator`. The
+  downloaded image stays until you delete it too: `docker image rm ghcr.io/plainthreatlabs/curator`, or
+  in Docker Desktop's **Images**. Curator leaves its other marks on your media
   server: the `ai-kids` / `ai-not-kids` labels, the Most Watched collections and any `Parent tip:` lines in
   summaries. Remove those by hand if you don't want them. Titles stay in the folders Curator moved them to.
 
