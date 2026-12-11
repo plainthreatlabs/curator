@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>curator</Name>
+  <Repository>ghcr.io/plainthreatlabs/curator:latest</Repository>
+  <Registry>https://github.com/plainthreatlabs/curator/pkgs/container/curator</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/plainthreatlabs/curator/issues</Support>
+  <Project>https://github.com/plainthreatlabs/curator</Project>
+  <Overview>Keeps a separate Kids library on Plex, Jellyfin or Emby. Each night Curator decides which movies and shows suit your children, moves them into or out of the Kids folders through Radarr and Sonarr, and leaves the uncertain ones for you to settle on a small web page. It starts in preview and changes nothing until you switch it to live. Open the WebUI after the first start and enter the setup code from the container's log.</Overview>
+  <Category>MediaApp:Video Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/plainthreatlabs/curator/main/unraid/curator.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/plainthreatlabs/curator/main/logo.png</Icon>
+  <ExtraParams>--user 99:100 --cap-drop=ALL --security-opt=no-new-privileges --read-only --tmpfs /tmp --memory=768m</ExtraParams>
+  <Config Name="Web page" Target="8080" Default="8080" Mode="tcp" Description="Curator's setup and decide page." Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/curator/data" Mode="rw" Description="Decisions, your labels, spend and the setup answers." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/curator/data</Config>
+  <Config Name="Rules" Target="/config" Default="/mnt/user/appdata/curator/config" Mode="ro" Description="Optional: put policy.txt (your family's rules) in this folder." Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/curator/config</Config>
+  <Config Name="Page password" Target="PAGE_PASSWORD" Default="" Description="Recommended: the page then asks for a login (user curator). Without one it asks for a code from the container's log, new at each start." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="Time zone" Target="TZ" Default="Etc/UTC" Description="Your time zone, e.g. Europe/London. The nightly run uses it." Type="Variable" Display="always" Required="false" Mask="false">Etc/UTC</Config>
+  <Config Name="Mode" Target="MODE" Default="preview|live" Description="preview changes nothing. live lets Claude decide and labels titles on your server." Type="Variable" Display="always" Required="false" Mask="false">preview</Config>
+  <Config Name="Moves" Target="MOVES" Default="preview|live" Description="live moves titles between the main and kids folders through Radarr and Sonarr." Type="Variable" Display="always" Required="false" Mask="false">preview</Config>
+</Container>

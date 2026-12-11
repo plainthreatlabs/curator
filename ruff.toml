@@ -1,0 +1,34 @@
+# Ruff settings for the lint step in CI (.github/workflows/ci.yml): docker run ... ghcr.io/astral-sh/ruff check .
+# Only rules that point at a real bug, a real security risk or real wasted work are on, so a finding is worth reading.
+# Secrets are the secret scan's job, which is why the hardcoded-password rules (S105-S107) are off.
+line-length = 200
+
+[lint]
+select = [
+    "E9",    # syntax errors
+    "E722",  # bare except: also catches Ctrl-C and exit
+    "S110", "S112",  # an error caught and dropped without a word (except: pass / continue)
+    "F601",  # the same dictionary key twice
+    "F821", "F822", "F823",  # undefined names
+    "S102",  # exec
+    "S113",  # requests call without a timeout
+    "S301", "S302", "S306", "S307",  # pickle, marshal, mktemp, eval
+    "S314", "S318",  # XML parsers on untrusted data
+    "S323",  # TLS certificate checks switched off
+    "S324",  # weak hash used for security
+    "S501", "S506", "S507", "S508", "S509",  # verify=False, unsafe YAML, no SSH host key check, old SNMP
+    "S602", "S604", "S605",  # shell=True, os.system
+    "S608",  # SQL built from strings
+    "S701",  # Jinja2 without autoescape
+    # Wasted work. Only the rules where the slow form does real extra work, not the ones that are a matter of style.
+    "PERF101", "PERF102",  # a list built only to loop over it; .items() when only keys or values are used
+    "RUF015",  # a whole list built to take its first element
+    "RUF017",  # sum() of lists, which copies the list on every step
+    "SIM118",  # "key in d.keys()" instead of "key in d"
+    "C400", "C401", "C402", "C403", "C404", "C405", "C406", "C409", "C410", "C411", "C413", "C414", "C415",
+    "C416", "C417", "C418", "C419",  # a list, set or dict built twice, or built where none is needed
+]
+
+[lint.per-file-ignores]
+# The tests parse only text that is written in the test or in Curator itself.
+"test_*.py" = ["S314", "S318"]

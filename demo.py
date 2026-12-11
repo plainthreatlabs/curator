@@ -1,0 +1,181 @@
+"""Curator's pages with made-up titles: a look before you install, and the source of the pictures in docs/.
+
+    docker run --rm -p 8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
+
+Then open http://localhost:8080. Nothing is contacted: no media server, no Radarr or Sonarr, no model. The
+titles and addresses are invented, every test on the setup page passes, and clicks change only a temporary
+folder that is gone when the demo stops.
+
+    /         the decide page          /setup    the setup page, filled in
+    /code     the setup-code page      /settings the Settings page
+    /email    the weekly email         /tools    the Tools page
+"""
+import datetime as dt
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+
+DATA = tempfile.mkdtemp(prefix="curator-demo-")
+SETUP_DATA = tempfile.mkdtemp(prefix="curator-demo-setup-")
+for name in list(os.environ):        # the demo never uses real settings, whatever the container was given
+    if name.split("_")[0] in ("PLEX", "JELLYFIN", "EMBY", "RADARR", "SONARR", "TAUTULLI", "TMDB", "ANTHROPIC",
+                              "LLM", "SMTP", "MEDIA", "MOVIES", "TV", "KIDS", "PAGE", "MODE", "MOVES", "POLICY"):
+        del os.environ[name]
+os.environ.update(DATA_DIR=DATA, PAGE_URL="http://curator.example.com:8080", POLICY_FILE=os.path.join(DATA, "none"))
+PORT = int(os.environ.get("DEMO_PORT", "8080"))
+
+import firstrun  # noqa: E402
+
+LIBRARIES = ["Movies", "Kids Movies", "TV Shows", "Kids TV", "Music"]
+ANSWERS = {      # the setup page's answers; example.com addresses, no real keys
+    "server": {"kind": "plex", "url": "http://plex.example.com:32400", "key": "demo"},
+    "libraries": {"MOVIES_LIBRARY": "Movies", "KIDS_MOVIES_LIBRARY": "Kids Movies", "TV_LIBRARY": "TV Shows",
+                  "KIDS_TV_LIBRARY": "Kids TV"},
+    "arr": {"radarr_url": "http://radarr.example.com:7878", "radarr_key": "demo",
+            "sonarr_url": "http://sonarr.example.com:8989", "sonarr_key": "demo"},
+    "folders": {"MOVIES_ROOT": "/media/Movies", "KIDS_MOVIES_ROOT": "/media/Movies/_Kids", "TV_ROOT": "/media/TV",
+                "KIDS_TV_ROOT": "/media/TV/_Kids"},
+    "claude": {"judge": os.environ.get("JUDGE", "claude"), "audience": "ages 4 and 7", "budget": "1",
+               "llm_url": "http://ollama.example.com:11434/v1", "llm_model": "llama3.2:3b", "middle": "ask"},
+    "options": {"tz": "Europe/London", "run_at": "02:15", "notes": "1"},
+    "advanced": {"MATCH_FIX": "preview", "LOGO_CHECK": "preview", "REPORT_WEEKDAY": "6"},
+}
+firstrun.check_server = lambda kind, url, key: list(LIBRARIES)
+firstrun.check_arr = lambda label, url, key: ["/media/Movies"] if label == "Radarr" else ["/media/TV"]
+firstrun.check_claude = firstrun.check_llm = firstrun.check_tmdb = firstrun.check_tautulli = lambda *a, **k: None
+
+
+def filled(data_dir, settings=False):
+    """A Wizard with every step answered, as someone would leave it just before saving."""
+    w = firstrun.Wizard(data_dir, "claude-haiku-5-5", settings=settings)
+    for step, do in (("server", w.server), ("libraries", w.libraries_step), ("arr", w.arr), ("folders", w.folders),
+                     ("claude", w.claude), ("options", w.options), ("advanced", w.advanced)):
+        do(dict(ANSWERS[step]))
+    return w
+
+
+def titles():
+    """Invented titles: three the judge was unsure about, and a week's worth it was sure of."""
+    now = dt.datetime.now(dt.timezone.utc)
+    unsure = [
+        ("Captain Marmalade and the Sky Pirates", 2019, "Movies", "kids",
+         "A PG animated adventure with slapstick sword fights and one frightening storm scene.",
+         "The storm at sea about an hour in is loud and dark; younger children may want company for it."),
+        ("Midnight at the Wax Museum", 2014, "Movies", "not-kids",
+         "A PG spooky comedy: the humour is aimed at families, but the wax figures coming alive may be too much.", ""),
+        ("The Lantern Keepers", 2022, "TV Shows", "not-kids",
+         "A TV-PG fantasy series; early episodes are light, later ones have battles and a character's death.", ""),
+    ]
+    out = {}
+    for i, (title, year, library, verdict, reason, note) in enumerate(unsure):
+        out[f"demo-{i}"] = {"title": title, "year": year, "library": library, "verdict": verdict, "confidence": "low",
+                            "reason": reason, "parent_note": note, "source": "demo",
+                            "decided": (now - dt.timedelta(days=1, hours=i)).isoformat(timespec="seconds")}
+    sure = [("Pip and the Paper Boat", 2020, "Movies", "kids"), ("Harbour Street", 2018, "TV Shows", "not-kids"),
+            ("The Great Marble Race", 2023, "Movies", "kids"), ("Ledger of Smoke", 2017, "Movies", "not-kids"),
+            ("Tiny Tractors", 2022, "TV Shows", "kids"), ("Northern Line", 2015, "TV Shows", "not-kids"),
+            ("Moss and Acorn", 2021, "TV Shows", "kids"), ("The Quiet Orchard", 2019, "Movies", "not-kids"),
+            ("Balloon Day", 2024, "Movies", "kids")]
+    for i, (title, year, library, verdict) in enumerate(sure):
+        out[f"demo-sure-{i}"] = {"title": title, "year": year, "library": library, "verdict": verdict,
+                                 "confidence": "high", "reason": "", "parent_note": "", "source": "demo",
+                                 "decided": (now - dt.timedelta(days=2, hours=i)).isoformat(timespec="seconds")}
+    return out
+
+
+def write(name, obj):
+    with open(os.path.join(DATA, name), "w", encoding="utf-8") as f:
+        json.dump(obj, f)
+
+
+DECISIONS = titles()
+write("decisions.json", DECISIONS)
+write("answers.json", {
+    "demo-sure-0": {"label": "kids", "title": "Pip and the Paper Boat (2020)", "when": "2026-01-10T19:42:00+00:00"},
+    "demo-sure-1": {"label": "not-kids", "title": "Harbour Street (2018)", "when": "2026-01-10T19:41:00+00:00"}})
+filled(DATA).save()          # settings.json, so the decide page has its Settings link
+
+import curator  # noqa: E402    (after the data folder is ready: it reads settings.json as it loads)
+import pagekit as pk  # noqa: E402
+
+# A click is remembered in the temporary folder and goes no further.
+curator.set_force_label = lambda key, library, label: [{"id": key, "ids": {}, "labels": []}]
+curator.apply_now = lambda key, d, label, found: "demo: nothing was moved"
+curator.SETTINGS = firstrun.Flow(lambda: filled(DATA, settings=True), settings=True)
+
+
+def pretend(what):
+    return lambda *a, **k: curator.log(f"demo: {what}; nothing was contacted")
+
+
+# The Tools page: every button answers, none of them reaches a server, and nothing restarts.
+curator.run_once = pretend("a run would start here")
+curator.fix_matches = pretend("the match check would run here")
+curator.sweep_kids_leaks = lambda: []
+curator._restart_soon = lambda why: (curator.log(f"demo: {why}; the demo does not restart"), curator._run_lock.release())
+write("status.json", {"last_success": 1768097800, "last_run_ok": 1})      # a made-up night, like the log below
+curator.LOG_LINES.extend(f"2026-01-11 {line}" for line in (
+    "02:15:00 run start, mode=preview, moves=preview, judge=claude, model=claude-haiku-5-5",
+    "02:15:04 match check (preview): 1 title has a different match in Plex than in Radarr",
+    "02:15:21 Movies: 412 titles, 9 new",
+    "02:15:38 TV Shows: 96 titles, 2 new",
+    "02:15:39 would move to Kids Movies: Pip and the Paper Boat (2020)",
+    "02:15:39 would move to Kids TV: Tiny Tractors (2022)",
+    "02:15:40 preview: 11 titles would be sent to Claude; exact data in /data/preview.jsonl",
+    "02:15:40 run done: 0 titles sent to Claude this run; this month 37 titles, $0.0600 of $1.00"))
+SETUP = firstrun.Flow(lambda: filled(SETUP_DATA))
+SETUP.home = "/setup"        # the first setup normally lives at /, where the demo shows the decide page
+
+
+def setup_wizard():
+    w = SETUP.wizard()
+    w.home = "/setup"
+    return w
+
+
+def email():
+    recent = [d for d in DECISIONS.values() if d["confidence"] == "high"]
+    moves = [{"to": "Kids Movies"}, {"to": "Kids TV"}, {"to": "Kids Movies"}, {"to": "Movies"}]
+    html = curator.render_report(recent, moves, 214, {"calls": 37, "usd": 0.06}, len(curator.pending_decisions()))[2]
+    # a made-up day in place of today, so a picture of this page changes only when the page does
+    return re.sub(r"Week to \w+ \d+ \w+", "Week to Sunday 11 January", html, count=1)
+
+
+class Demo(curator.DecideHandler):
+    def get(self, path):
+        if path == "/setup":
+            setup_wizard()
+            return SETUP.get(self)
+        if path == "/code":
+            return self.reply(200, firstrun.code_page(), pk.HTML)
+        if path == "/email":
+            return self.reply(200, email(), pk.HTML)
+        return super().get(path)
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if not path.startswith("/setup/"):
+            return super().do_POST()
+        form = firstrun.read_form(self)
+        if form is not None:
+            setup_wizard()
+            SETUP.post(self, path, form)
+
+
+def main():
+    pk.start_server(PORT, Demo)
+    print(f"Curator demo on port {PORT}: made-up titles, nothing is contacted, nothing is kept.\n"
+          "  /  the decide page   /setup  the setup page   /settings  Settings   /email  the weekly email   "
+          "/tools  the Tools page   /code  the setup-code page", flush=True)
+    try:
+        while True:
+            time.sleep(3600)
+    except KeyboardInterrupt:
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

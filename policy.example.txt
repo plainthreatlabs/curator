@@ -1,0 +1,19 @@
+# Your family's rules for Curator. Copy this file, edit it, and mount it at /config/policy.txt
+# (or point POLICY_FILE at it). Without a file, Curator uses the same text as below.
+#
+# Everything here is sent to Claude or your model as part of its instructions, so write it the way
+# you would explain your rules to a babysitter: what counts as a kids title, what doesn't, and a few
+# titles you count each way. Blank lines separate paragraphs. Lines starting with # are not sent.
+# Say how old the children are with the AUDIENCE setting (e.g. AUDIENCE="ages 3 and 6"), not here.
+# With JUDGE=rules (Simple on the setup page) this file is not used.
+
+The family's rule: a kids title is one made for children, or for the whole family to watch
+together.
+
+Kids: cartoons and children's shows, and family films, animated or live-action, with villains,
+mild peril, sad moments, cartoon action and slapstick all fine.
+
+Not kids: titles made for teens or adults, animated ones included; real horror meant to frighten;
+graphic violence, sexual content or strong language; and documentaries, game shows and talk shows.
+A rating is a hint, not the answer: some G titles aren't right for young children, and some PG
+ones are fine.

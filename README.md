@@ -1,0 +1,470 @@
+<img src="logo.svg" width="88" alt="Curator logo">
+
+# Curator
+
+Curator keeps a separate Kids library on your media server: Plex, Jellyfin or Emby. Each night it decides
+which movies and shows suit your children, moves them into (or out of) the Kids folders, and leaves the
+uncertain ones for you to settle on a small web page. Claude makes the calls, following rules you write in
+plain language. It also runs for free, with a model on your own machine or with no model at all; see
+[Who decides](#who-decides).
+
+<img src="docs/images/decide.png" width="520" alt="Curator's page: three titles waiting, each with a For kids and a Not for kids button">
+
+It is a small Python program in one container. It is not affiliated with Plex, Jellyfin, Emby, Anthropic,
+Radarr, Sonarr or Tautulli.
+
+## Look before you install
+
+The demo shows every page with made-up titles. It contacts nothing and keeps nothing:
+
+```sh
+docker run --rm -p 8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
+```
+
+Open <http://localhost:8080> for the decide page, `/setup` for the setup page, `/settings` and `/email`.
+The pictures in these guides come from it.
+
+## Which server does what
+
+| | Plex | Jellyfin | Emby |
+|---|---|---|---|
+| Kids / not-kids decisions, your own labels, the decide page | yes | yes | yes |
+| Moves through Radarr/Sonarr | yes | yes | yes |
+| Parent tips in the summary | yes | yes | yes |
+| Age groups: a different set of titles for each child (optional) | yes, with Plex Pass | yes | yes |
+| Match check, logo check | yes | yes | yes |
+| Leak sweep | yes | not needed | not needed |
+| Most Watched collections (needs Tautulli) | yes | no | no |
+
+Plex support is the oldest and has had the most use. Jellyfin and Emby support is newer: it has been tested
+against real servers, but run it in preview for a while before going live. On Jellyfin and Emby, labels are
+tags (see "Your own labels" below). The match check and the logo check start on preview there. The leak
+sweep repairs a fault only Plex has, so the other two don't need it.
+
+## What it does
+
+Every night, in this order (step 5 is Plex only):
+
+1. **Fixes wrong matches.** A title your server matched to a different movie or show than Radarr/Sonarr
+   have for that folder is re-matched. On Plex, titles it merged by mistake are split first.
+2. **Decides kids or not-kids** for each new or changed title. Titles with an adult rating (PG-13, R, TV-MA
+   and so on) are not-kids without asking. Everything else goes to Claude once; the answer is kept and only
+   asked again if the title's facts change.
+3. **Moves titles** between the main folder and the Kids folder by asking Radarr/Sonarr, so their records
+   stay right.
+4. **Writes parent tips** (optional): for a kids title with a scary or sad moment, a short note at the top
+   of its summary.
+5. **Builds Most Watched collections** from Tautulli's history (optional).
+6. **Checks title logos** and replaces one that names a different title.
+
+Between runs, on Plex, it watches for kids titles that leaked back into the main library and has Plex drop
+them. On one day a week it emails a short summary (optional).
+
+## Age groups
+
+Optional, and off until you set it. Give Curator your age groups (`AGE_GROUPS=4,7,10`) and it labels each
+kids title with the youngest group it suits: `age-4`, `age-7` or `age-10`. You then let each child's account
+on the server see only the labels up to their age, so a four-year-old and a ten-year-old get different
+lists from the same kids library. The age comes from what happens in the title, not from its rating. It
+starts in preview, your own age label on a title always wins, and one command removes the labels again.
+The guide, with the steps for each server: [docs/age-groups.md](docs/age-groups.md).
+
+## Your own labels
+
+**Your own labels always win.** Label a title and Curator follows it, remembers it, and gives your labelled
+titles to Claude as examples of your taste. Where to click on each server is in
+[Using each feature](docs/features.md#your-own-labels).
+
+- **Plex:** the labels `kids` and `not-kids`.
+- **Jellyfin and Emby:** the tags `curator-kids` and `curator-not-kids`. The prefix is there because these
+  servers fill a title's tags with keywords from TMDb, and `kids` is one of them. `LABEL_KIDS` and
+  `LABEL_NOT_KIDS` change the names.
+
+Curator's own calls show as `ai-kids` / `ai-not-kids`. On Jellyfin and Emby it adds them next to the tags
+already there and locks the item's tags, so a "replace all metadata" refresh can't drop them (the keyword
+tags of that item then stop updating).
+
+## Safety
+
+- **Preview first.** `MODE`, `MOVES`, `MATCH_FIX`, `LOGO_CHECK` and `AGE_LABELS` each have a preview setting
+  that only lists what would happen. `MODE=preview` is the default. [Going live](docs/going-live.md) says
+  what each one shows in preview and where to look.
+- **Hard spending limits.** A monthly budget in USD (default $1.00), a cap on titles per night and a stop
+  after repeated errors. The budget is checked before every call, assuming the worst case for that call.
+  Only a model with a known price runs at all. Set a spend limit on the API key as well.
+- **Little is sent to Claude.** For each title: title, year, type, rating, genres, studio, synopsis and TMDb
+  keywords, plus your rules and the titles you labelled. Nothing about who watches, watch history, accounts,
+  file paths or your network. `MODE=preview` writes the exact data to `preview.jsonl` in the data folder so you can read it.
+  With Claude, the logo check (`LOGO_CHECK`) also shows Claude each title logo with the title's name and original
+  title, grown-up titles included; those calls count toward the nightly cap and the budget.
+- **Title facts are treated as data.** The instructions tell Claude to ignore any instructions that appear
+  inside a synopsis or keyword.
+- **Caps on changes.** At most `MAX_MOVES_PER_RUN` moves, `MAX_MATCH_FIXES_PER_RUN` re-matches and
+  `MAX_LOGO_FIXES_PER_RUN` logo changes a night. A move is refused unless the title sits directly in one of
+  the two folders of its group.
+- **Never deletes media.** Curator moves folders through Radarr/Sonarr and edits metadata on the server
+  (labels or tags, and summaries when parent tips are on). It deletes only the Most Watched collections it
+  created, when they become empty.
+
+## What you need
+
+- One media server: Plex with a Plex token, or Jellyfin or Emby with an API key (made in the server's
+  dashboard under API Keys).
+- An Anthropic API key, or a free alternative: a model on your own machine, or no model (see
+  [Who decides](#who-decides)).
+- Radarr and Sonarr for the moves and the match check. Without them Curator still labels titles
+  `ai-kids` / `ai-not-kids` on the server.
+- Optional: Tautulli (Most Watched), a TMDb API key (keywords), an SMTP account (weekly email).
+- Docker, on any machine on the same network: a PC or Mac with Docker Desktop, a NAS, Unraid or Linux.
+
+## Folder layout
+
+### Jellyfin and Emby
+
+Put the kids folders beside the main ones, each as its own library, and tell Curator where they are. A kids
+folder inside the main folder would show its titles in both libraries, because these servers have no
+per-library ignore file.
+
+```
+Movies/                <- library "Movies"
+Kids Movies/           <- library "Kids Movies"      KIDS_MOVIES_ROOT=/Kids Movies
+TV Shows/              <- library "TV Shows"
+Kids TV/               <- library "Kids TV"          KIDS_TV_ROOT=/Kids TV
+```
+
+Keep both folders on the same disk so a move is a rename. The kids folders don't have to be root folders in
+Radarr and Sonarr. Curator finds a title in Radarr/Sonarr by its TMDb or TVDB id, so the server needs to have
+matched it. The ratings that are never kids (`AUTO_NOT_KIDS_RATINGS`) are US ones by default; if your server
+uses another country's ratings, add those, written exactly as your server shows them on a title's page.
+
+### Plex
+
+Kids titles live in a `_Kids` folder inside each main folder, so a move is a rename on the same disk:
+
+```
+Movies/                <- Plex library "Movies"
+  Harbour Street (2018)/
+  _Kids/               <- Plex library "Kids Movies"
+    Balloon Day (2024)/
+TV Shows/              <- Plex library "TV Shows"
+  _Kids/               <- Plex library "Kids TV"
+```
+
+The main library has to ignore `_Kids`. Put a `.plexignore` file in `Movies/` and in `TV Shows/` with one
+line per folder level, because `*` does not cross a `/` in Plex's ignore files:
+
+```
+_Kids/*
+_Kids/*/*
+_Kids/*/*/*
+_Kids/*/*/*/*
+```
+
+In Plex, turn off **Settings → Library → Run a partial scan when changes are detected**. Partial scans skip
+`.plexignore`, which puts kids titles back in the main library as duplicates. Curator's leak sweep catches
+any that still slip through.
+
+Library names and folders can be changed on the setup page or with the settings below. The roots are the
+paths as Radarr/Sonarr see them; `_Kids` doesn't have to be a root folder there.
+
+## Install
+
+Start with [Before you start](docs/before-you-start.md), then follow the guide for the machine that will
+run Curator:
+
+| Where | Guide |
+|---|---|
+| Windows or Mac | [Docker Desktop](docs/install-docker-desktop.md) |
+| The setup page, step by step, with pictures | [docs/setup-page.md](docs/setup-page.md) |
+| Unraid | [Unraid template](docs/install-unraid.md) |
+| Synology, QNAP, TrueNAS, Portainer | [Paste a Compose file](docs/install-nas.md) |
+| Linux | [Docker Compose](docs/install-linux.md) |
+
+Then [Going live](docs/going-live.md), [A child's account](docs/child-accounts.md) for letting each child
+open only the kids libraries, [Using each feature](docs/features.md) for how to turn each one on
+and check it works, and [Troubleshooting](docs/troubleshooting.md) if something doesn't work. The image is `ghcr.io/plainthreatlabs/curator`, built for Intel/AMD and 64-bit ARM machines.
+
+## Quick start
+
+If you know Docker Compose:
+
+```sh
+git clone https://github.com/plainthreatlabs/curator.git && cd curator
+cp compose.example.yaml compose.yaml
+mkdir -p data config && sudo chown 911:911 data
+cp policy.example.txt config/policy.txt       # then edit it: these are your family's rules
+docker compose up -d                          # add --build after uncommenting "build: ." to build it yourself
+docker compose logs curator                   # shows the setup code
+```
+
+Run these on the machine where Docker runs, inside the folder that holds `compose.yaml` (`docker compose`
+commands only work there; `docker logs curator` shows the same log from any folder). The setup code is near
+the end of the log, on a line like `setup code: a1b2-c3d4`.
+
+Open `http://localhost:8080` on the Docker host and enter the setup code from the log. The setup page asks
+for:
+
+1. **Your media server**: Plex, Jellyfin or Emby, its address and its token or API key.
+2. **Your libraries**: it lists the ones on the server, and you say which four are movies, kids movies, TV
+   and kids TV.
+3. **Radarr and Sonarr** (optional) and the folders titles move between.
+4. **Who decides**: it starts on **Simple**, which is free and needs nothing: ratings and genres decide, and
+   you tick which ones count as kids. You can pick a free AI service (only its key is asked for), a model
+   on your own machine, or Claude instead, now or later.
+5. **Options**: a password for Curator's page, your time zone and the time of the nightly run, parent tips,
+   age groups, and the optional TMDb key and Tautulli address.
+6. **Advanced**: the match and logo checks (they start on preview), the nightly limits and the day of the
+   weekly email. They work as they are; press Continue to keep them.
+
+Steps 3, 5 and 6 of this list are optional and have a **Skip this step** button. Every address and key is
+tested when you press Continue, and the page says what to change when one doesn't work. Addresses can start
+with `https://`; for a certificate you made yourself, see `CA_FILE` under [Settings](#settings). Saving restarts Curator in preview mode. Then
+open **Tools** at the top of Curator's page and press **Run now** for a preview run; the log is on the same
+page. The same from a terminal (its output prints right there):
+
+```sh
+docker compose exec curator python curator.py --once    # a preview run, right now
+```
+
+Read the log (with Claude or a model, also `data/preview.jsonl`, which holds exactly what would be sent;
+with Simple there is no such file). When it looks right, pick **Live** under **Going live** on the Tools
+page and press **Run now** again; then **Live with moves** when the proposed moves look right. If you set
+Curator up without the setup page, set `MODE=live` and later `MOVES=live` instead (in `.env`, or by
+uncommenting the line in `compose.yaml`) and run `docker compose up -d`. [Going live](docs/going-live.md)
+has the details.
+
+If Docker runs on another machine, either tunnel the port (`ssh -L 8080:127.0.0.1:8080 that-machine`) or
+publish it on that machine's LAN address in `compose.yaml` for the setup.
+
+### About the setup page
+
+- It appears only while no media server is set, and it opens only with the setup code, which is new at every
+  start. It takes keys, so don't expose it to the internet.
+- The answers are saved to `data/settings.json`, readable only by Curator's user (on Windows, by whoever
+  can open the `curator` folder). It holds your keys: treat it like `.env`. Keys are never shown on a page again.
+- What is saved there takes the place of the same settings in `.env`; Curator's log lists which ones at
+  start.
+- To change an answer later, use the **Settings** link on the decide page. It shows the same steps with your
+  answers filled in, and saving restarts Curator. It is behind the page login; with no page password it is
+  behind the page code that Curator prints to its log. To start over, delete `data/settings.json` and restart Curator.
+- Going live (`MODE`, `MOVES`) is on the **Tools** page, next to Settings. The weekly email, `PAGE_URL` and
+  the Claude model are not on these pages. Set
+  them in `.env` (see `.env.example`), in `compose.yaml` or in the Unraid template:
+  [Changing a setting](docs/features.md#changing-a-setting) shows how for each install.
+
+### Without the setup page
+
+Copy `.env.example` to `.env` (`chmod 600 .env`), fill in the server, keys and the rest, and start Curator.
+With a media server set in `.env`, the setup page never appears.
+
+## Your rules
+
+`config/policy.txt` is plain text: what counts as a kids title in your house, what doesn't, and a few titles
+you count each way. It becomes part of Claude's instructions. `AUDIENCE` says how old the children are.
+Curator reads the file when it starts, so restart it after a change. New rules apply to new titles; to have
+every title judged again, delete `data/decisions.json` (this costs one call per title).
+[Your family's rules](docs/features.md#your-familys-rules) has the steps for each install.
+
+## Who decides
+
+`JUDGE` picks who sorts the titles the ratings don't settle. All three use your own labels and the decide
+page in the same way. You don't need a key or a model to start: the setup page starts on the free rules
+("Simple"), and you can move to a model later.
+
+| `JUDGE` | On the setup page | Cost | What you get |
+|---|---|---|---|
+| `rules` | Simple | Free, no account, no model | The rating and genres decide, by the ratings and genres you tick. No parent tips, no logo check, and your `policy.txt` isn't used |
+| `llm` | A free AI service, or a model on your own machine | Free on a service's free tier or with a model of your own | The same question put to another model through an OpenAI-compatible address. Your rules and parent tips work; the logo check doesn't. Small models make more mistakes |
+| `claude` | Claude | An Anthropic API key; well under a dollar for a few thousand titles | The best judgement, your rules in plain language, parent tips, the logo check |
+
+Without the setup page (settings in `.env`), `JUDGE` is `claude` unless you set it.
+
+**A free AI service (`JUDGE=llm`).** The setup page lists three that have a free tier and need only a key:
+it fills in the address and a model for you, and tests the key before saving.
+
+| Service | Key from | Worth knowing |
+|---|---|---|
+| Google Gemini | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | On the free tier Google uses what it is sent to improve its products |
+| Groq | [console.groq.com/keys](https://console.groq.com/keys) | A limit on requests per day |
+| OpenRouter | [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys) | About 50 titles a day on free models, so a big library takes many nights |
+
+Free tiers, their limits and their terms change: check the service's own pages. A service gets what Claude
+would get: the facts about each title (title, year, type, rating, genres, studio, synopsis, keywords), your
+rules and the titles you labelled; nothing about who watches or what was watched. In `.env`, these are `LLM_URL`, `LLM_MODEL` and `LLM_KEY` like
+any other service; `.env.example` has the addresses.
+
+**A model of your own (`JUDGE=llm`).** Set `LLM_URL` to the service's address, ending in `/v1` for Ollama
+(`http://ollama.example.com:11434/v1`), and `LLM_MODEL` to the model's name as the service lists it
+(`llama3.2:3b`). `LLM_KEY` is only for services that ask for one. Nothing is sent to Anthropic. A hosted
+service works too; it counts as free unless you set `PRICE_IN_PER_MTOK` and `PRICE_OUT_PER_MTOK`, and the
+title facts then go to that service. In our test on 150 titles, a 7B and a 14B local model agreed with Claude and
+with labels set by hand on 94 and 96 titles in 100; your library and rules will
+differ, so run in preview first. Ollama's default context window (4096 tokens) is enough until
+you have labelled many titles yourself; raise it in Ollama if answers stop making sense.
+
+**Simple: the rules (`JUDGE=rules`).** A title with a kids rating (`RULES_KIDS_RATINGS`: G, TV-Y, TV-Y7, TV-Y7-FV, TV-G) and
+a kids genre (`RULES_KIDS_GENRES`: Animation, Family, Children, Kids) is for kids. One with neither is not.
+Both lists are yours to change: on the setup page they are tick boxes (PG and TV-PG can be ticked too), with
+a field for ratings from another country's system, written exactly as your server shows them (such as
+`gb/U` on Plex). A title with a kids rating but no kids genre always waits on the decide page. A title with
+a kids genre and another rating or none, mostly PG and unrated animation and family films, follows
+`RULES_MIDDLE`:
+
+- `ask` (default): they wait on the decide page and stay out of kids until you choose. Expect a long list
+  the first time.
+- `kids` or `not-kids`: those titles all go that way, and you correct the exceptions with your own labels.
+
+Rules decide in preview too, since nothing is sent anywhere, so a preview run shows the moves they would
+make. If you switch to a model later, titles the rules decided are judged again.
+
+## The decide page
+
+Port 8080 lists the titles Claude was unsure about, each with two buttons. A click labels the title on the
+server and moves it straight away (when `MOVES` is live). A title's name links to its page on TMDb, for
+when you don't know it. Your last answers are listed below with an **Undo** button each. With age groups on, the **Age groups** link at the top opens a second
+page behind the same login: every kids title under its group, with a way to move it to another one.
+
+The page can change your library, so it is never open to whoever can reach the port, and you should not
+expose it to the internet. The example Compose file binds it to `127.0.0.1`. To reach it from other devices
+at home, publish the port on your LAN address and set `PAGE_PASSWORD`; it then asks for a login (HTTP Basic,
+so put it behind HTTPS if anyone else is on the network). Without a password the page asks for a **page
+code** instead: Curator prints it to its log when the code page is opened (`docker compose logs curator`),
+and makes a new one each time it starts. Wrong codes are slowed down. `/health` and `/metrics` stay open
+without a login because they show only counts and change nothing.
+
+The page answers when you open it by IP address, as `localhost`, by a name without a dot (`nas`) or by a home
+name (`.local`, `.lan`, `.home`, `.home.arpa`, `.internal`). If you open it by another name, such as your own
+domain behind a reverse proxy, set `PAGE_URL` to that address or list the names in `PAGE_HOSTS`; other names
+are refused, which keeps a web page elsewhere from reaching Curator through your browser.
+
+## Settings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `MODE` | `preview` | `live` asks Claude (or your model) and labels titles on the server; see [Going live](docs/going-live.md) |
+| `MOVES` | `preview` | `live` moves titles through Radarr/Sonarr |
+| `MATCH_FIX` | `live` on Plex, `preview` on Jellyfin and Emby | `live`, `preview` or `off` (the setup page saves `preview` unless you choose). Does not wait for `MODE` |
+| `LOGO_CHECK` | `live` on Plex, `preview` on Jellyfin and Emby | `live`, `preview` or `off` (the setup page saves `preview` unless you choose). Needs Claude and `MODE=live` |
+| `PARENT_NOTES` | `0` | `1` writes parent tips into the summaries |
+| `AGE_GROUPS` | empty | ages with commas between them, e.g. `4,7,10`: one age label per kids title; see [Age groups](docs/age-groups.md) |
+| `AGE_LABELS` | `preview` | `preview` lists the groups on the Age groups page; `live` writes the labels |
+| `PLEX_URL`, `PLEX_TOKEN` | none | one of these three pairs is required (the setup page asks for it) |
+| `JELLYFIN_URL`, `JELLYFIN_API_KEY` | none | the Jellyfin pair |
+| `EMBY_URL`, `EMBY_API_KEY` | none | the Emby pair |
+| `MEDIA_SERVER` | empty | `plex`, `jellyfin` or `emby`; only needed when more than one pair is set |
+| `LABEL_KIDS`, `LABEL_NOT_KIDS` | `kids`, `not-kids` (Plex); `curator-kids`, `curator-not-kids` (Jellyfin, Emby) | the names of your own labels |
+| `JUDGE` | `claude` | who decides: `claude`, `llm` or `rules`; see [Who decides](#who-decides) |
+| `ANTHROPIC_API_KEY` | none | required for `MODE=live` with `JUDGE=claude` |
+| `LLM_URL`, `LLM_MODEL`, `LLM_KEY` | none | `JUDGE=llm`: the OpenAI-compatible address (a free AI service or your own model), the model name, and a key if the service wants one |
+| `LLM_TIMEOUT` | `300` | seconds to wait for one answer from that model |
+| `RULES_KIDS_RATINGS`, `RULES_KIDS_GENRES`, `RULES_MIDDLE` | `G,TV-Y,TV-Y7,TV-Y7-FV,TV-G`; `Animation,Family,Children,Kids`; `ask` | `JUDGE=rules` |
+| `AUDIENCE` | empty | what Claude is told about the children, e.g. `ages 3 and 6` |
+| `POLICY_FILE` | `/config/policy.txt` | your rules; a built-in default is used without it |
+| `MONTHLY_BUDGET_USD` | `1.00` | Claude spend per calendar month |
+| `MAX_CALLS_PER_RUN` | `600` | titles sent to Claude per night |
+| `CLAUDE_MODEL` | `claude-haiku-5-5` | another model also needs `PRICE_IN_PER_MTOK` and `PRICE_OUT_PER_MTOK` |
+| `RADARR_URL`, `RADARR_KEY`, `SONARR_URL`, `SONARR_KEY` | none | moves and the match check |
+| `MAX_MOVES_PER_RUN` | `20` | moves per night, at most; the rest wait for the next night |
+| `MAX_MATCH_FIXES_PER_RUN` | `10` | match fixes per night, at most |
+| `MAX_LOGO_FIXES_PER_RUN` | `20` | logo replacements per night, at most |
+| `TMDB_KEY` | none | adds TMDb keywords to the facts |
+| `TAUTULLI_URL`, `TAUTULLI_KEY` | none | Most Watched collections (Plex only) |
+| `WATCH_DAYS` | `90` | history window for Most Watched |
+| `AUTO_NOT_KIDS_RATINGS` | `PG-13,TV-14,R,NC-17,TV-MA,NR-17` | never kids, Claude isn't asked |
+| `MOVIES_LIBRARY`, `KIDS_MOVIES_LIBRARY`, `TV_LIBRARY`, `KIDS_TV_LIBRARY` | `Movies`, `Kids Movies`, `TV Shows`, `Kids TV` | library names on the server |
+| `MOVIES_ROOT`, `KIDS_MOVIES_ROOT`, `TV_ROOT`, `KIDS_TV_ROOT` | `/Movies`, `/Movies/_Kids`, `/TV Shows`, `/TV Shows/_Kids` | folders as Radarr/Sonarr see them |
+| `RUN_AT` | `02:15` | nightly run, in the `TZ` time zone |
+| `TZ` | `UTC` | your time zone, e.g. `Europe/London` |
+| `SWEEP_MINUTES` | `30` | leak sweep interval (Plex only); `0` turns it off |
+| `REPORT_WEEKDAY` | `6` | weekly email day, Monday = 0 |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `REPORT_TO`, `SMTP_FROM` | none (port 587) | weekly email; skipped unless host, user, password and `REPORT_TO` are set, and only sent with `MODE=live`. See [The weekly email](docs/features.md#the-weekly-email) |
+| `PAGE_PORT` | `8080` | the port the page listens on inside the container |
+| `PAGE_URL` | empty | the page's address, for the email link; the page also answers to its name |
+| `PAGE_HOSTS` | empty | other names the page answers to, comma-separated (see [The decide page](#the-decide-page)) |
+| `PAGE_USER`, `PAGE_PASSWORD` | `curator`, empty | page login; without a password the page asks for a code from the log |
+| `PLEX_LANGUAGE` | `en-US` | language for Fix Match searches |
+| `CA_FILE` | empty | a certificate file (PEM) to trust as well as the public ones, for `https://` addresses whose certificate you made yourself; see [Troubleshooting](docs/troubleshooting.md#curator-doesnt-trust-its-certificate). The check is never turned off. Not used for the weekly email |
+
+### Keys from files (Docker secrets)
+
+Every key and password can come from a file instead of a variable: add `_FILE` to its name and give the
+path. This works for `PLEX_TOKEN`, `JELLYFIN_API_KEY`, `EMBY_API_KEY`, `RADARR_KEY`, `SONARR_KEY`,
+`ANTHROPIC_API_KEY`, `LLM_KEY`, `TMDB_KEY`, `TAUTULLI_KEY`, `PAGE_PASSWORD` and `SMTP_PASS`.
+
+```yaml
+services:
+  curator:
+    environment:
+      PLEX_URL: http://plex.example.com:32400
+      PLEX_TOKEN_FILE: /run/secrets/plex_token
+      ANTHROPIC_API_KEY_FILE: /run/secrets/anthropic_key
+    secrets: [plex_token, anthropic_key]
+
+secrets:
+  plex_token:
+    file: ./secrets/plex_token          # readable by uid 911 (99 on Unraid)
+  anthropic_key:
+    file: ./secrets/anthropic_key
+```
+
+The keys then stay out of the container's environment, so they don't show in `docker inspect`. A file wins
+over the plain variable of the same name, and Curator stops with the reason if a file can't be read. An
+answer saved by the setup page still takes the place of both.
+
+## Back up, roll back, remove
+
+Updating is in your install guide (each has an **Updating** section).
+
+- **Back up:** copy Curator's data folder. It holds your settings, every decision, your answers on the decide
+  page and the month's spend. With the example Compose file it is the `data` folder beside `compose.yaml`;
+  on Unraid, `/mnt/user/appdata/curator/data`; with the NAS guide's file, the `curator-data` volume
+  (`docker cp curator:/data ./curator-backup` copies it out). Keep your `policy.txt` with it.
+- **Roll back:** put the version you had before in place of `latest` in the image line (for example
+  `ghcr.io/plainthreatlabs/curator:1.0.0`; the versions are listed under **Packages** on the GitHub page)
+  and apply it as for an update. Restore the data folder from the backup if the newer version changed it.
+- **Remove:** first take the age labels off, if you used age groups (`--remove-age-labels`, under
+  [Commands](#commands)). Then run `docker compose down` in the folder with `compose.yaml` and delete the
+  folder (on a NAS, delete the project or stack, and the `curator-data` volume if you don't want to keep it). On Unraid, remove the container
+  on the **Docker** tab and delete `/mnt/user/appdata/curator`. Curator leaves its other marks on your media
+  server: the `ai-kids` / `ai-not-kids` labels, the Most Watched collections and any `Parent tip:` lines in
+  summaries. Remove those by hand if you don't want them. Titles stay in the folders Curator moved them to.
+
+## Commands
+
+All but the last are also buttons: open **Tools** at the top of Curator's page. It also shows the newest
+log lines and has a **Restart** button.
+
+<img src="docs/images/tools.png" width="560" alt="The Tools page: a button for each command, and the recent log">
+
+```sh
+docker compose exec curator python curator.py --once            # the full nightly run, now
+docker compose exec curator python curator.py --only "Title"    # one title
+docker compose exec curator python curator.py --matches         # match check only
+docker compose exec curator python curator.py --logos           # logo check only
+docker compose exec curator python curator.py --sweep           # leak sweep only (Plex)
+docker compose exec curator python curator.py --report --test   # send the weekly email as a test
+docker compose exec curator python curator.py --remove-age-labels   # take Curator's age labels off again
+```
+
+## Metrics
+
+`/metrics` on the page port serves Prometheus gauges: Claude calls, tokens and estimated spend this month,
+the budget, when the last run started and finished, whether it worked, moves in the last run and decisions
+waiting for you.
+
+## Tests
+
+```sh
+docker build -t curator:test .
+docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest -v test_curator test_mediaserver test_firstrun
+docker run --rm -v "$PWD":/src:ro -w /src curator:test python -B -m unittest test_demo
+```
+
+## From Plain Threat
+
+Curator is made by Plain Threat Labs, the tools side of the [Plain Threat](https://plainthreat.com)
+security newsletter.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

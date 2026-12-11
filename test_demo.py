@@ -1,0 +1,71 @@
+"""The demo serves every page and keeps its clicks to itself. Run on its own (it loads Curator with the
+demo's settings): python -B -m unittest test_demo"""
+import os
+import time
+import unittest
+import urllib.error
+import urllib.parse
+import urllib.request
+
+os.environ["DEMO_PORT"] = "18089"
+os.environ["PLEX_URL"] = "http://real.example.com:32400"      # must be ignored
+import demo  # noqa: E402
+
+BASE = "http://127.0.0.1:18089"
+
+
+def get(path):
+    with urllib.request.urlopen(BASE + path, timeout=10) as r:
+        return r.read().decode()
+
+
+def post(path, **form):
+    req = urllib.request.Request(BASE + path, urllib.parse.urlencode(form).encode())
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return r.read().decode()
+
+
+class Demo(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        demo.pk.start_server(demo.PORT, demo.Demo)
+
+    def test_pages(self):
+        self.assertEqual(demo.curator.NAME, "Plex")
+        page = get("/")
+        for part in ("3 titles are waiting", "Captain Marmalade", "Parent tip", "Your recent decisions", 'href="/settings"'):
+            self.assertIn(part, page)
+        self.assertIn("xxxx-xxxx", get("/code"))
+        self.assertIn("Decide now", get("/email"))
+        self.assertIn("Week to Sunday 11 January", get("/email"))      # not today: the pictures must not change daily
+        self.assertIn("Curator settings", get("/settings"))
+        tools = get("/tools")
+        for part in ("Run now", "Going live", "2026-01-11 02:15:00 run start", "Jan 1"):     # a made-up night, not today
+            self.assertIn(part, tools)
+        for step, part in (("server", "plex.example.com"), ("libraries", "Kids Movies"), ("arr", "radarr.example.com"),
+                           ("folders", "/media/Movies/_Kids"), ("claude", "Who decides"), ("options", "Europe/London"),
+                           ("advanced", "Wrong matches"), ("review", "Save")):
+            page = get(f"/setup?step={step}")
+            self.assertIn(part, page, step)
+            self.assertIn('action="/setup/', page, step)
+        self.assertNotIn("real.example.com", get("/setup?step=server"))
+
+    def test_clicks_stay_in_the_demo(self):
+        self.assertIn("2 titles are waiting", post("/decide", key="demo-2", label="kids"))
+        self.assertIn("3 titles are waiting", post("/undo", key="demo-2"))
+        page = post("/setup/libraries", MOVIES_LIBRARY="Movies", KIDS_MOVIES_LIBRARY="Movies", TV_LIBRARY="TV Shows",
+                    KIDS_TV_LIBRARY="Kids TV")
+        self.assertIn("different library", page)
+        post("/tools/run", do="run")                                        # a button answers and contacts nothing
+        for _ in range(40):
+            if demo.curator._job["ended"]:
+                break
+            time.sleep(0.05)
+        self.assertIn("demo: a run would start here", get("/tools"))
+        self.assertIn("comes back in a few seconds", post("/tools/restart"))
+        self.assertFalse(demo.curator._run_lock.locked())
+        self.assertIn("Step 6", post("/setup/claude", judge="rules", middle="kids"))     # on to Options
+
+
+if __name__ == "__main__":
+    unittest.main()

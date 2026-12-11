@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262   # v4
+        with:
+          fetch-depth: 0          # the secret scan reads the whole history
+      - name: Build the image
+        run: docker build -t curator:test .
+      - name: Unit tests
+        run: docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest -v test_curator test_mediaserver test_firstrun
+      - name: The demo
+        run: docker run --rm -v "$PWD":/src:ro -w /src curator:test python -B -m unittest test_demo
+      - name: Lint (syntax and risky calls)
+        run: docker run --rm -v "$PWD":/src:ro ghcr.io/astral-sh/ruff:0.17.6 check --no-cache /src
+      - name: Secret scan
+        run: docker run --rm -v "$PWD":/repo ghcr.io/gitleaks/gitleaks:v8.18.4 detect --source /repo --no-banner --redact
+      - name: Network calls have a timeout
+        # A text match, not a parser: the timeout has to be on the same line as the call.
+        run: |
+          if grep -rnE --include='*.py' 'urlopen\(|create_connection\(|SMTP(_SSL)?\(|HTTPS?Connection\(' . \
+              | grep -vE 'timeout|^[^:]+:[0-9]+:[[:space:]]*(#|class |def )'; then
+            echo "::error::network call without a timeout (listed above)"
+            exit 1
+          fi
+      - name: Compose example is hardened
+        run: awk -v allow=.composecheck -f .github/compose-check.awk compose.example.yaml

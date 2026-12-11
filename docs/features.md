@@ -1,0 +1,329 @@
+# Using each feature
+
+One section per feature: what it does, what it needs, how to turn it on, how to check it worked and how to
+turn it off. Set Curator up first ([Before you start](before-you-start.md), then your install guide) and
+read [Going live](going-live.md) for the preview switches.
+
+- [Changing a setting](#changing-a-setting)
+- [Your own labels](#your-own-labels)
+- [The decide page](#the-decide-page)
+- [Your family's rules](#your-familys-rules)
+- [Parent tips](#parent-tips)
+- [Age groups](#age-groups)
+- [Match check](#match-check)
+- [Logo check](#logo-check)
+- [Most Watched collections](#most-watched-collections)
+- [The leak sweep](#the-leak-sweep)
+- [The weekly email](#the-weekly-email)
+- [Running a command](#running-a-command)
+
+## Changing a setting
+
+Settings live in one of two places.
+
+**On the Settings page.** If you used the setup page, everything it asked is changed there: open Curator's
+page and follow **Settings** at the top right. Click a step, change the answer, save. Curator restarts by
+itself. What the page saved wins over the same setting anywhere else, so change those here and nowhere
+else.
+
+**Going live** (`MODE` and `MOVES`) is on the **Tools** page if you used the setup page; see
+[Going live](going-live.md). Otherwise they are named settings like the ones below.
+
+**As a named setting.** A few things are not on the page: the weekly email (`SMTP_...`,
+`REPORT_TO`), `PAGE_URL`, `PAGE_HOSTS`, `CA_FILE` and the Claude model. (`SWEEP_MINUTES` and `WATCH_DAYS`
+are on Plex's **Advanced** step of Settings; as named settings they count only without the setup page.)
+A named setting the setup page also asks about is ignored once the page has saved its answer. Where you put
+one depends on your install:
+
+- **Docker Desktop, Linux, or a NAS (a Compose file):** add a line under `environment:` in `compose.yaml`,
+  lined up with `TZ`, in the form `NAME: value`. Then apply it with `docker compose up -d` (on a NAS, save
+  and redeploy the project or stack).
+
+  ```yaml
+      environment:
+        TZ: Europe/London
+        PAGE_URL: "http://192.0.2.10:8080"
+  ```
+
+  Put each value in double quotes, and write a `$` in it as `$$` (Compose reads a single `$` as the start
+  of a variable).
+
+  On Linux you can keep them in a `.env` file beside `compose.yaml` instead, one `NAME=value` per line;
+  `.env.example` lists them all. That is the better place for passwords (`chmod 600 .env`).
+- **Unraid:** on the **Docker** tab click Curator's icon and choose **Edit**. At the bottom click **Add
+  another Path, Port, Variable, Label or Device**, set **Config Type** to **Variable**, put the setting's
+  name in **Key** and its value in **Value**, then **Add** and **Apply**.
+
+The README has the [full list of settings](../README.md#settings).
+
+## Your own labels
+
+**What it does.** You overrule Curator on any title by labelling it yourself. Your label always wins,
+Curator remembers it, and with Claude or your own model your labelled titles become examples of your taste.
+
+| Server | For kids | Not for kids |
+|---|---|---|
+| Plex (a label) | `kids` | `not-kids` |
+| Jellyfin, Emby (a tag) | `curator-kids` | `curator-not-kids` |
+
+**How to label a title.** The menu names can differ a little between versions.
+
+- **Plex:** open the title, click the pencil (**Edit**), choose **Sharing**, type the label in **Labels**
+  and save.
+- **Jellyfin:** open the title, the `...` menu, **Edit metadata**, scroll to **Tags**, add the tag and save.
+- **Emby:** open the title, the `...` menu, **Edit Metadata**, add the tag under **Tags** and save.
+
+**What happens next.** Curator sees the label at its next nightly run and moves the title to the right
+library (when `MOVES` is live). To have it happen now, [run it once](#running-a-command).
+
+**To undo.** Remove your label. Curator's own call (`ai-kids` or `ai-not-kids`) counts again.
+
+`LABEL_KIDS` and `LABEL_NOT_KIDS` change the names. Don't edit the `ai-` labels: Curator writes those
+itself and overwrites them.
+
+## The decide page
+
+**What it does.** Titles that Curator was unsure about wait on its page, each with its guess, the reason,
+and two buttons: **For kids** and **Not for kids**.
+
+**Open it.** `http://localhost:8080` on the machine that runs Curator, or `http://<that machine's
+address>:8080` from another device if your install publishes the port (the Unraid and NAS guides do). It
+asks for a login (user `curator` and your page password) or, with no password set, for a page code from
+Curator's log. [Troubleshooting](troubleshooting.md#curators-page-asks-for-a-code) says where to find it.
+
+**Use it.** Press a button. The title gets your label on the server at once, exactly as if you had added it
+by hand, and is moved straight away when `MOVES` is live. This works in preview too: a button press is your
+decision, not Curator's.
+
+Not sure about a title? Its name is a link to its page on TMDb (themoviedb.org), which opens in a new tab.
+A title has the link once a nightly run has seen its TMDb id on your server; one without an id stays plain
+text.
+
+**To undo.** Your last 15 answers are listed under **Your recent decisions**, each with an **Undo** button.
+Undo takes your label off and puts the title back where Curator's own guess says.
+
+With `JUDGE=rules` and `RULES_MIDDLE=ask`, expect a long list the first time: every in-between title waits
+here until you choose.
+
+## Your family's rules
+
+**What it does.** A text file, `policy.txt`, says in plain language what counts as a kids title in your
+house. It becomes part of the question put to Claude or your model. Without the file, Curator uses a
+built-in rule: a kids title is one made for children, or for the whole family to watch together (the
+same text as `policy.example.txt`). The file is only used with Claude or a model; Simple (`JUDGE=rules`)
+ignores it.
+
+**Set it up.**
+
+1. Get [`policy.example.txt`](../policy.example.txt) and save it as `policy.txt`.
+2. Edit it: say what is in, what is out, and name a few titles you count each way.
+3. Put it where Curator reads it:
+   - **Docker Desktop and Linux:** in a folder named `config` beside `compose.yaml`.
+   - **Unraid:** `/mnt/user/appdata/curator/config/policy.txt`.
+   - **NAS:** the Compose file in the NAS guide has no `config` folder; that guide's last section says how
+     to add one.
+4. Restart Curator: press **Restart** on the Tools page (or `docker compose restart curator`, or restart
+   the container in your app). The rules are
+   read when it starts.
+
+Also tell it how old the children are: **Children** on the **Who decides** step of the Settings page, or
+`AUDIENCE` (for example `ages 3 and 6`).
+
+**Check it worked.** With Claude or a model, the log says `family rules: from /config/policy.txt` at
+start. If it says `built-in default`, the file is not where Curator looks. If the file is there but can't
+be read, Curator stops at start and says why. With Simple there is no such line, because the file isn't
+used.
+
+**New rules apply to new titles.** Titles already judged keep their answer. To have every title judged
+again, stop Curator, delete `decisions.json` from the data folder and start it. With Claude that costs one
+call per title again, within your budget and nightly limit.
+
+## Parent tips
+
+**What it does.** For a kids title with a scary or sad moment, Curator puts one short line at the top of
+the title's summary on the server, starting with `Parent tip:`. For a show, the tip is also put on each
+episode, because some players only show episode descriptions. The tip also appears on the decide page.
+
+**Needs.** Claude or a model of your own (not `JUDGE=rules`), and `MODE` on live.
+
+**Turn it on.** Tick **Write parent tips into the summaries** on the **Options** step of the Settings page,
+or set `PARENT_NOTES=1`.
+
+**Check it worked.** After the next run the log has lines like `parent tip set: Title`. Open that title on
+your server and read its summary.
+
+**Turn it off.** Untick the box (or `PARENT_NOTES=0`). Curator stops writing and changing tips. Tips already
+written stay in the summaries; to remove one, edit the summary on the server and delete its first line.
+While tips are on, Curator takes its tip off by itself when a title leaves the kids library.
+
+Good to know: Curator locks the summary of a title it wrote a tip on, so a metadata refresh keeps the tip.
+
+## Age groups
+
+A different set of kids titles for each child. It has its own guide: [Age groups](age-groups.md).
+
+## Match check
+
+**What it does.** Sometimes the media server matches a folder to the wrong movie or show. Curator compares
+each title with what Radarr and Sonarr have for the same folder and re-matches the ones that differ. On
+Plex, titles it merged into one by mistake are split first.
+
+**Needs.** Radarr for movies, Sonarr for shows. It does not need Claude.
+
+**Turn it on.** **Wrong matches** on the **Advanced** step of the Settings page, or `MATCH_FIX`: `preview`
+lists the wrong matches, `live` fixes them, `off` skips the check. It does not wait for `MODE`.
+
+**Check it worked.** The log has one line per wrong match, starting `match:`, and a total: `match check: 3
+wrong, 3 fixed`. On preview each line ends in `preview`. The list is also kept in `matches.json` in the
+data folder. To run only this check now, use `--matches` ([Running a command](#running-a-command)).
+
+**Limits.** At most 10 fixes a night (`MAX_MATCH_FIXES_PER_RUN`). A match Curator could not fix is listed
+in the weekly email.
+
+## Logo check
+
+**What it does.** The title logo is the artwork some players show in place of the title's name. The
+metadata sometimes carries another film's logo, or one in another language. Curator shows each logo to
+Claude once, and swaps a wrong one for another of the server's logos for that title.
+
+**Needs.** Claude (`JUDGE=claude`) and `MODE` on live, also for the **Check logos** button and `--logos`.
+With a model of your own or rules only it is skipped, and the log says so.
+
+**Turn it on.** **Wrong title logos** on the **Advanced** step of the Settings page, or `LOGO_CHECK`:
+`preview`, `live` or `off`.
+
+**Cost.** Looking at a logo is one Claude call, with `LOGO_CHECK` on preview as well as on live, because
+Curator has to look to know whether the logo is wrong. Claude is shown the logo picture, the title's name
+and its original title, for grown-up titles as well as kids ones. It comes out of the same monthly budget, after the kids decisions. Each
+logo is looked at once, and again only if the server changes it. Set `LOGO_CHECK=off` if you don't want to
+spend on it.
+
+**Check it worked.** The log has one line per wrong logo, starting `logo:`, and a total: `logo check: 40
+checked, 2 wrong, 2 fixed`. On preview each line ends in `preview`. The list is also kept in
+`logo_fixes.json` in the data folder. To run only this check now, use `--logos`.
+
+**Limits.** At most 20 replacements a night (`MAX_LOGO_FIXES_PER_RUN`).
+
+## Most Watched collections
+
+**What it does.** Four collections that Curator keeps up to date every night: **Kids Most Watched Movies**
+and **Kids Most Watched TV** in the kids libraries, **Most Watched Movies** and **Most Watched TV** in the
+main ones. Titles are ranked by the number of different days they were watched in the last 90 days, so six
+plays in one afternoon count once. A movie needs plays on at least 2 different days to count, a show on 3.
+The lists hold up to 20 movies and 15 shows.
+
+**Needs.** Plex, Tautulli, and `MODE` on live. Not available on Jellyfin or Emby.
+
+**Turn it on.** Give Tautulli's address and API key on the **Options** step of the Settings page (or
+`TAUTULLI_URL` and `TAUTULLI_KEY`). The key is in Tautulli under **Settings**, **Web Interface**.
+
+**Check it worked.** After the next run the log has a line per collection, such as `Kids Most Watched
+Movies: 20 titles` (on preview: `would hold 20`). In Plex, open a library and choose **Collections**.
+
+**Change it.** **Days of watch history for Most Watched** on the **Advanced** step of Settings (or
+`WATCH_DAYS` without the setup page) sets how many days of history count.
+
+**Turn it off.** Empty the Tautulli address. The collections stay as they were; delete them in Plex if you
+don't want them. While it is on, Curator deletes one of its collections only when it has become empty.
+
+## The leak sweep
+
+**What it does.** Plex only. On Plex the kids folder sits inside the main folder, and now and then Plex adds
+a kids title to the main library as well, so it shows twice. Every 30 minutes Curator looks for that and,
+when it finds one, asks Plex to scan the main library again, which drops the duplicate. It deletes no file.
+
+**Needs.** The `.plexignore` files from the README's [Folder layout](../README.md#plex). The sweep repairs
+leaks; the ignore files are what keeps the libraries apart.
+
+**It is on by default** and runs in preview too. **Minutes between leak sweeps** on the **Advanced** step
+of Settings (or `SWEEP_MINUTES` without the setup page) changes how often; `0` turns it off.
+
+**Check it worked.** When it finds something the log says `leak sweep: Movies has kids files from ...`. To
+run it now, use `--sweep`.
+
+## The weekly email
+
+**What it does.** One short email a week: how many titles wait for your decision (with a link to the decide
+page), how many were judged and moved, what was fixed, and the month's Claude spend.
+
+**Needs.** An email account that can send through SMTP, and `MODE` on live. No weekly email is sent in
+preview.
+
+**Turn it on.** These are named settings ([Changing a setting](#changing-a-setting)), not on the Settings
+page:
+
+| Setting | What to put |
+|---|---|
+| `SMTP_HOST` | your email provider's SMTP server, for example `smtp.example.com` |
+| `SMTP_PORT` | `587` (Curator uses STARTTLS; port 465, which wants SSL from the first byte, doesn't work) |
+| `SMTP_USER` | the account's login, usually its email address |
+| `SMTP_PASS` | its password. Many providers (Gmail among them) want an app password here, not your normal one |
+| `REPORT_TO` | where the email goes |
+| `SMTP_FROM` | optional: the sender shown, if it differs from `SMTP_USER` |
+| `PAGE_URL` | optional: the decide page's address as you open it, for the link in the email |
+
+All of the first five except the port are needed; with one missing, no email is sent. The day is **Weekly
+email on** on the **Advanced** step of the Settings page (or `REPORT_WEEKDAY`, Monday = 0, Sunday = 6). The
+email goes out after that day's nightly run.
+
+**Check it worked.** Send one now: press **Send a test email** on the Tools page (the button is there once
+the email settings are), or run:
+
+```
+docker compose exec curator python curator.py --report --test
+```
+
+It answers `weekly report sent`, or `weekly report skipped: SMTP settings not set` when one of the settings
+is missing, or the error your email provider gave. If it says sent and nothing arrives, look in the spam
+folder.
+
+**Turn it off.** Remove `SMTP_HOST`.
+
+## Running a command
+
+Several sections above say "run it now". The easy way is the **Tools** page: open Curator's page, follow
+**Tools** at the top right and press the button. One job runs at a time, and the page shows the log while
+it runs.
+
+<img src="images/tools.png" width="560" alt="The Tools page: a button for each command, and the recent log">
+
+| Button | The same as |
+|---|---|
+| **Run now** | `--once` |
+| **Try one title** | `--only "Title"` |
+| **Check matches** | `--matches` |
+| **Check logos** | `--logos` |
+| **Sweep for leaks** | `--sweep` |
+| **Send a test email** | `--report --test` |
+| **Restart** | restarting the container |
+
+A button shows only when your Curator can do the job: the logo check needs Claude, the sweep needs Plex, the
+test email needs the email settings. Taking the age labels off again and updating Curator are not on the
+page; those stay commands.
+
+To type a command instead, where you type it depends on your install:
+
+- **Docker Desktop and Linux:** in a terminal in the folder that holds `compose.yaml`:
+  `docker compose exec curator python curator.py --once`
+- **Unraid:** on the **Docker** tab click Curator's icon, choose **Console**, and type
+  `python curator.py --once`
+- **NAS or Portainer:** open a terminal (**Console** or **Exec**) on the `curator` container in the
+  container app and type `python curator.py --once`
+- **Anywhere, from a terminal on the Docker machine:** `docker exec curator python curator.py --once`
+
+| In place of `--once` | What it does |
+|---|---|
+| `--once` | the whole nightly run, now |
+| `--only "Title"` | judges one title (the exact title), to try your rules on it. With `MODE` on live it also writes that title's parent tip, even when parent tips are off |
+| `--matches` | the match check only |
+| `--logos` | the logo check only |
+| `--sweep` | the leak sweep only (Plex) |
+| `--report --test` | sends the weekly email now, marked as a test |
+| `--remove-age-labels` | takes Curator's age labels off again |
+
+`--once`, `--only` and `--matches` follow your switches: on preview they list, on live they change.
+`--logos` does nothing until `MODE` is live, then follows `LOGO_CHECK`. The sweep, the test email and
+removing age labels act at once.
+
+The output of these commands prints in the terminal you typed them in. It is not in
+`docker compose logs` or on the Tools page.

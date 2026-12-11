@@ -1,0 +1,3 @@
+# Reviewed exceptions for the Compose check (.github/compose-check.awk, run in CI):
+#   <compose file>:<service>  <rule>  # reason
+compose.example.yaml:curator  unpinned  # no release yet, so there is no version to pin; pin the example at the first release

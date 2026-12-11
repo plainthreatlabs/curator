@@ -1,0 +1,1236 @@
+"""The setup page: what Curator serves the first time it starts, before a media server is set.
+
+It asks for the media server, the four libraries, Radarr/Sonarr (optional), who decides (the free rules to
+start with; a free AI service, a model of your own or Claude for those who want one), a few
+options (page password, time zone, run time, TMDb, Tautulli) and the advanced limits, tests every address and
+key as you go, and offers the libraries and folders it found as choices. The answers are saved to
+settings.json in the data folder (readable only by Curator's user, see write()), and Curator restarts with them. Settings
+saved here take the place of the same environment variables.
+
+Once saved, the same pages are the Settings page that Curator links from its decide page (Flow, with
+Wizard.reopen), so an answer can be changed later.
+
+The pages take keys and make Curator call the addresses you type, so the setup page only opens with the setup
+code that Curator prints to its log at start, and the Settings page with the page login (or, when no page
+password is set, a code from the log, which the decide page asks for too). Wrong codes are slowed down, and
+requests sent to a name Curator doesn't expect are refused (host_ok). Plain forms, no script. Standard library only (plus pagekit for the look).
+"""
+import hmac
+import http.cookies
+import ipaddress
+import json
+import os
+import re
+import secrets
+import ssl
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import zoneinfo
+
+import mediaserver
+import pagekit as pk
+from pagekit import esc
+
+FILE = "settings.json"
+STEPS = ("server", "libraries", "arr", "folders", "claude", "options", "advanced", "review")
+TITLES = {"server": "Your media server", "libraries": "Your libraries", "arr": "Radarr and Sonarr",
+          "folders": "Folders", "claude": "Who decides", "options": "Options", "advanced": "Advanced",
+          "review": "Check and save"}
+# kind: (class, settings prefix, name of the secret, default port, where to find the secret)
+KINDS = {
+    "plex": (mediaserver.Plex, "PLEX", "TOKEN", 32400,
+             "Plex token: open any title in Plex Web, choose Get Info, then View XML. The token is the last "
+             "part of that page's address, after <code>X-Plex-Token=</code>."),
+    "jellyfin": (mediaserver.Jellyfin, "JELLYFIN", "API_KEY", 8096,
+                 "Jellyfin API key: Dashboard, then API Keys, then the plus button."),
+    "emby": (mediaserver.Emby, "EMBY", "API_KEY", 8096,
+             "Emby API key: Settings, then API Keys, then New API Key."),
+}
+LIBS = (("MOVIES_LIBRARY", "Movies (everything)"), ("KIDS_MOVIES_LIBRARY", "Kids movies"),
+        ("TV_LIBRARY", "TV shows (everything)"), ("KIDS_TV_LIBRARY", "Kids TV"))
+ARRS = (("radarr", "Radarr", "MOVIES", "movies", 7878), ("sonarr", "Sonarr", "TV", "TV shows", 8989))
+# The advanced step. Checks that change things on the server: (setting, label, hint).
+CHECKS = (("MATCH_FIX", "Wrong matches", "Compares each title's match with Radarr and Sonarr and fixes the ones that differ."),
+          ("LOGO_CHECK", "Wrong title logos", "Replaces a title logo that is in another language or belongs to another title."))
+CHECK_MODES = (("preview", "Preview: list them in the log, change nothing"), ("live", "Live: fix them"), ("off", "Off"))
+# Limits: (setting, label, hint, Curator's default, lowest, highest, Plex only)
+LIMITS = (
+    ("MAX_CALLS_PER_RUN", "Titles sent to Claude per night, at most", "The rest wait for the next night.", 600, 1, 100000, False),
+    ("MAX_MOVES_PER_RUN", "Moves per night, at most", "A night that wants more moves stops and tells you.", 20, 0, 10000, False),
+    ("MAX_MATCH_FIXES_PER_RUN", "Match fixes per night, at most", "", 10, 0, 10000, False),
+    ("MAX_LOGO_FIXES_PER_RUN", "Logo fixes per night, at most", "", 20, 0, 10000, False),
+    ("SWEEP_MINUTES", "Minutes between leak sweeps", "The sweep hides kids titles that show up in the main library "
+     "between nightly runs. 0 turns it off.", 30, 0, 1440, True),
+    ("WATCH_DAYS", "Days of watch history for Most Watched", "Needs Tautulli.", 90, 1, 3650, True),
+)
+AGE_MODES = (("preview", "Preview: list them, change nothing"), ("live", "Live: label the titles"))
+SKIPS = ("arr", "options", "advanced")      # the steps with a Skip button: nothing on them has to be answered
+SKIP = '<button name="skip" value="1" formnovalidate>Skip this step</button>'
+# Where each step and setting is explained in the public guides: (file, heading anchor). The links open in a
+# new tab; the page itself fetches nothing from there. test_firstrun checks each one against the guides.
+DOCS = "https://github.com/plainthreatlabs/curator/blob/main/"
+GUIDES = {
+    "server": ("docs/setup-page.md", "1-your-media-server"), "libraries": ("docs/setup-page.md", "2-your-libraries"),
+    "arr": ("docs/setup-page.md", "3-radarr-and-sonarr"), "folders": ("docs/setup-page.md", "4-folders"),
+    "claude": ("docs/setup-page.md", "5-who-decides"), "options": ("docs/setup-page.md", "6-options"),
+    "advanced": ("docs/setup-page.md", "7-advanced"), "review": ("docs/setup-page.md", "8-check-and-save"),
+    "layout": ("README.md", "folder-layout"), "judge": ("README.md", "who-decides"),
+    "password": ("README.md", "the-decide-page"), "notes": ("docs/features.md", "parent-tips"),
+    "ages": ("docs/age-groups.md", ""), "tautulli": ("docs/features.md", "most-watched-collections"),
+    "MATCH_FIX": ("docs/features.md", "match-check"), "LOGO_CHECK": ("docs/features.md", "logo-check"),
+    "AGE_LABELS": ("docs/age-groups.md", "turn-it-on"), "SWEEP_MINUTES": ("docs/features.md", "the-leak-sweep"),
+    "WATCH_DAYS": ("docs/features.md", "most-watched-collections"), "email": ("docs/features.md", "the-weekly-email"),
+    "live": ("docs/going-live.md", ""), "cert": ("docs/troubleshooting.md", "curator-doesnt-trust-its-certificate"),
+    "unwritable": ("docs/troubleshooting.md", "curators-data-folder-isnt-writable"),
+    # what to do on the server that was picked
+    **{f"ages-{k}": ("docs/age-groups.md", k) for k in KINDS},
+    **{f"child-{k}": ("docs/child-accounts.md", k) for k in KINDS},
+}
+# The server's own help pages, for the hints that depend on the server that was picked. Where a server has no
+# page of its own for something, the hint's words have to do.
+HELP = {
+    "plex": {"key": "https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/",
+             "library": "https://support.plex.tv/articles/200288926-creating-libraries/"},
+    "jellyfin": {"library": "https://jellyfin.org/docs/general/server/libraries/"},
+    "emby": {"library": "https://emby.media/support/articles/Library-Setup.html"},
+}
+
+
+def link(url, text):
+    """A link that opens in a new tab (the answers typed so far stay) and never hands this page to the other one."""
+    return f' <a class="doc" href="{esc(url)}" target="_blank" rel="noopener noreferrer">{esc(text)}</a>'
+
+
+def guide(key, text="More"):
+    """A link to the guide for one step or setting, to put after its hint."""
+    page, anchor = GUIDES[key]
+    return link(f'{DOCS}{page}{"#" + anchor if anchor else ""}', text)
+
+
+def helplink(kind, what, text):
+    """A link to the picked server's own help page about `what` ("" where it has none)."""
+    url = HELP.get(kind, {}).get(what)
+    return link(url, text) if url else ""
+
+
+def age_groups(text):
+    """AGE_GROUPS ("4, 7, 10") as a sorted list of ages; [] when empty. ValueError says what is wrong with it."""
+    parts = [p for p in re.split(r"[,\s]+", text or "") if p]
+    if not all(p.isdigit() and 1 <= int(p) <= 17 for p in parts):
+        raise ValueError("The age groups are ages from 1 to 17 with commas between them, like 4, 7, 10.")
+    groups = sorted({int(p) for p in parts})
+    if len(groups) > 6:
+        raise ValueError("Use at most 6 age groups.")
+    return groups
+
+
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+# Curator's mark: a C sheltering a small dot. Served as the favicon and drawn beside every page title.
+LOGO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1c1c1a"/>'
+        '<circle cx="32" cy="32" r="17" fill="none" stroke="#f7f5ef" stroke-width="7" stroke-linecap="round" '
+        'stroke-dasharray="76 30.8" transform="rotate(52 32 32)"/><circle cx="35" cy="32" r="5.5" fill="#f2a93b"/></svg>')
+BRAND_CSS = ('h1::before{content:"";display:inline-block;width:1.3em;height:1.3em;margin-right:.42em;vertical-align:-.3em;'
+             f'background:url("data:image/svg+xml,{urllib.parse.quote(LOGO)}") center/contain no-repeat}}')
+ICON_HEADERS = {"Cache-Control": "public, max-age=86400"}
+
+
+class Problem(Exception):
+    """Something the person can fix; its text is shown on the page."""
+
+
+# ---------------------------------------------------------------- saved settings
+
+def saved(data_dir):
+    """The settings the setup page saved ({} if it never ran or the file can't be read)."""
+    try:
+        with open(os.path.join(data_dir, FILE), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def write(data_dir, values):
+    """Save the settings, readable only by the user Curator runs as (they include keys). On a Windows folder
+    under Docker Desktop the mode is ignored and the folder's own Windows permissions apply."""
+    path = os.path.join(data_dir, FILE)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(values, f, indent=1, sort_keys=True)
+    os.chmod(path + ".tmp", 0o600)
+    os.replace(path + ".tmp", path)
+
+
+def writable(data_dir):
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+        probe = os.path.join(data_dir, ".write-test")
+        with open(probe, "w"):
+            pass
+        os.remove(probe)
+        return True
+    except OSError:
+        return False
+
+
+# ---------------------------------------------------------------- checks
+
+def clean_url(text, example):
+    url = (text or "").strip()
+    if url and "://" not in url:
+        url = "http://" + url
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise Problem(f"Enter the address like <code>{esc(example)}</code>.")
+    return url.rstrip("/")
+
+
+# Sent as User-Agent on the model calls here and in curator.py: at least one model service turns away a client
+# that only gives the Python library's name (Groq answered 403 to every call, 2026-12).
+AGENT = "Curator (+https://github.com/plainthreatlabs/curator)"
+
+
+def fetch(url, headers, timeout=10):
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": AGENT, **headers})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read() or b"null")
+
+
+def explain(e, what, url):
+    """Why a test call failed, in words that say what to change."""
+    if isinstance(e, urllib.error.HTTPError):
+        if e.code in (401, 403):
+            return f"{what} answered at {esc(url)} but refused the key. Check that all of it was copied."
+        if e.code == 404:
+            return f"Something answered at {esc(url)}, but it doesn't look like {what}. Check the address and port."
+        return f"{what} answered at {esc(url)} with an error (HTTP {e.code}). Try again in a moment."
+    tls = getattr(e, "reason", e)   # urllib wraps a failed handshake in URLError
+    if isinstance(tls, ssl.SSLCertVerificationError):
+        return (f"{what} answered at {esc(url)}, but Curator doesn't trust its certificate "
+                f"({esc((getattr(tls, 'verify_message', '') or 'it could not be checked').rstrip('.'))}). If you made the certificate yourself, "
+                "give Curator its file with <code>CA_FILE</code>. If it was made for another name, use that name "
+                "in the address." + guide("cert", "How"))
+    if isinstance(tls, ssl.SSLError):
+        return (f"Couldn't make a secure connection to {esc(url)}. If you open it with <code>http://</code> in a "
+                "browser, start the address with <code>http://</code> here too.")
+    if isinstance(e, OSError):      # unreachable, refused, timed out, unknown name
+        return (f"Couldn't reach {esc(url)}. Check the address and port. Inside the container, "
+                "<code>localhost</code> is the container itself, so use the server's address on your network. "
+                "On Docker Desktop (Windows or Mac), a server on the same computer is "
+                "<code>host.docker.internal</code>.")
+    return f"Something answered at {esc(url)}, but not the way {what} does. Check the address and port."
+
+
+def check_server(kind, url, key):
+    """The server's library names, sorted. Raises Problem with the reason when it can't be read."""
+    cls = KINDS[kind][0]
+    server = cls(url, key)
+    server.tries, server.timeout = 1, 10        # a typo should answer in seconds, not after the nightly retries
+    try:
+        return sorted(server.libraries(), key=str.lower)
+    except Exception as e:
+        raise Problem(explain(e, cls.name, url)) from None
+
+
+def check_arr(label, url, key):
+    """Radarr's or Sonarr's root folders, as it sees them."""
+    try:
+        return sorted({str(r["path"]).rstrip("/") or "/" for r in fetch(f"{url}/api/v3/rootfolder", {"X-Api-Key": key})})
+    except Exception as e:
+        raise Problem(explain(e, label, url)) from None
+
+
+# The free choice that needs nothing comes first, and a new setup starts on it (first_judge).
+JUDGES = {"rules": "Simple: ratings and genres decide (free, nothing to set up)",
+          "llm": "A free AI service, or a model on your own machine",
+          "claude": "Claude (best judgement; needs an Anthropic API key and costs a little)"}
+MIDDLES = (("ask", "Ask me: they wait on Curator's page, kept out of kids until I choose"),
+           ("kids", "Count them as kids"), ("not-kids", "Keep them out of kids"))
+# The rules' tick boxes. The ones ticked on a new setup are Curator's own defaults (RULES_KIDS_RATINGS,
+# RULES_KIDS_GENRES); ratings from another country's system go in the field under the boxes.
+RATINGS = ("G", "TV-Y", "TV-G", "TV-Y7", "TV-Y7-FV", "PG", "TV-PG")
+GENRES = ("Animation", "Family", "Children", "Kids")
+RULES_DEFAULTS = {"RULES_KIDS_RATINGS": "G,TV-Y,TV-Y7,TV-Y7-FV,TV-G", "RULES_KIDS_GENRES": "Animation,Family,Children,Kids"}
+# Services for "a model" that only need a key: (name, address, the model offered when none is typed, where the
+# key is made, what to know). "own" is any other OpenAI-format address, typed in. Addresses, models and terms
+# are from each service's documentation (checked 2026-12); the model can always be typed over.
+SERVICES = {
+    "gemini": ("Google Gemini (free tier)", "https://generativelanguage.googleapis.com/v1beta/openai",
+               "gemini-3.5-flash-lite", "https://aistudio.google.com/apikey",
+               "Free with a Google account. On the free tier Google uses what it is sent to improve its products."),
+    "groq": ("Groq (free plan)", "https://api.groq.com/openai/v1", "openai/gpt-oss-20b", "https://console.groq.com/keys",
+             "Free with an account, with a limit on titles per day."),
+    "openrouter": ("OpenRouter (free models)", "https://openrouter.ai/api/v1", "openrouter/free",
+                   "https://openrouter.ai/settings/keys",
+                   "Free with an account, but only about 50 titles a day, so a big library takes many nights."),
+    "own": ("My own: Ollama, LM Studio or another address", "", "", "", ""),
+}
+HOSTED = {s[1]: k for k, s in SERVICES.items() if s[1]}     # address -> service
+
+
+def service_of(url):
+    """Which service an address belongs to; a new setup (no address yet) starts on the first free one."""
+    return HOSTED.get(url, "own") if url else next(iter(SERVICES))
+
+
+def listed(text, most=20, longest=30):
+    """A comma-separated answer as a list without repeats; Problem when it is too long to be ratings or genres."""
+    items = list(dict.fromkeys(" ".join(p.split()) for p in (text or "").split(",") if p.strip()))
+    if len(items) > most or any(len(i) > longest for i in items):
+        raise Problem(f"Give at most {most} names with commas between them, each up to {longest} letters.")
+    return items
+
+
+def rules_now(w, form):
+    """The kids ratings and genres to show or save, as (ticked or typed ratings, the same for genres): from the
+    posted tick boxes when the form has them, else what is saved or set, else Curator's defaults."""
+    out = []
+    for key, boxes, prefix, more in (("RULES_KIDS_RATINGS", RATINGS, "r_", "more_ratings"),
+                                     ("RULES_KIDS_GENRES", GENRES, "g_", "more_genres")):
+        if form.get("rules_boxes"):
+            out.append(list(dict.fromkeys([b for b in boxes if form.get(prefix + b)] + listed(form.get(more)))))
+        else:
+            out.append(listed(w.val(key, RULES_DEFAULTS[key]), most=1000, longest=1000))
+    return out
+
+
+def first_judge(w):
+    """What the "who decides" step shows before it is answered: the saved or set choice; else the one a key
+    or address in the environment points at; else the free rules."""
+    return w.val("JUDGE") or ("claude" if w.env.get("ANTHROPIC_API_KEY") else "llm" if w.env.get("LLM_URL") else "rules")
+
+
+def check_claude(key, model):
+    """Asks Anthropic about the model with this key: free, and it proves the key works."""
+    try:
+        fetch(f"https://api.anthropic.com/v1/models/{urllib.parse.quote(model)}",
+              {"x-api-key": key, "anthropic-version": "2023-06-01"})
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise Problem("Anthropic refused that API key. Check that all of it was copied.") from None
+        if e.code == 404:
+            raise Problem(f"The key works, but it can't use the model <code>{esc(model)}</code>.") from None
+        raise Problem(f"Anthropic answered with an error (HTTP {e.code}). Try again in a moment.") from None
+    except Exception:
+        raise Problem("Couldn't reach api.anthropic.com to test the key. Check the container's internet "
+                      "access, or leave the key empty for now and add it later.") from None
+
+
+def check_llm(url, model, key=""):
+    """Asks an OpenAI-compatible service (Gemini, Groq, Ollama, ...) for its models and looks for this one."""
+    auth = {"Authorization": f"Bearer {key}"} if key else {}
+    try:
+        got = fetch(url + "/models", auth)
+        if HOSTED.get(url) == "openrouter":     # its model list is open to anyone, so that call says nothing about the key
+            fetch(url + "/key", auth)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        if url in HOSTED and isinstance(e, urllib.error.HTTPError) and e.code == 400:   # Gemini's answer to a wrong key
+            e.code = 401
+        raise Problem(explain(e, "a model service", url) + ("" if url in HOSTED else
+                      " For Ollama the address ends in <code>/v1</code>, "
+                      "like <code>http://ollama.example.com:11434/v1</code>.")) from None
+    names = sorted(m.get("id", "") for m in (got.get("data") if isinstance(got, dict) else None) or [] if isinstance(m, dict))
+    # Some services list a model as "models/<name>" and still take the bare name in a request.
+    if names and model not in names and f"models/{model}" not in names:
+        raise Problem(f"The service at {esc(url)} doesn't have a model named <code>{esc(model)}</code>. It has: "
+                      + ", ".join(f"<code>{esc(n)}</code>" for n in names[:12]) + ".")
+
+
+def check_tmdb(key):
+    """Asks TMDb for its configuration with this (v3) key."""
+    try:
+        fetch(f"https://api.themoviedb.org/3/configuration?api_key={urllib.parse.quote(key)}", {})
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise Problem("TMDb refused that key. It has to be the short <b>API Key</b> (v3), not the long "
+                          "read access token.") from None
+        raise Problem(f"TMDb answered with an error (HTTP {e.code}). Try again in a moment.") from None
+    except Exception:
+        raise Problem("Couldn't reach api.themoviedb.org to test the key. Leave it empty for now and add it "
+                      "later.") from None
+
+
+def check_tautulli(url, key):
+    try:
+        d = fetch(f"{url}/api/v2?apikey={urllib.parse.quote(key)}&cmd=get_tautulli_info", {})
+        ok = d["response"]["result"] == "success"
+    except Exception as e:
+        raise Problem(explain(e, "Tautulli", url)) from None
+    if not ok:
+        raise Problem(f"Tautulli answered at {esc(url)} but refused the key. Check that all of it was copied.")
+
+
+def guess(names):
+    """Which library is which, going by the usual names. "" where nothing fits."""
+    def pick(kids, words):
+        for n in names:
+            low = n.lower()
+            if any(w in low for w in ("kid", "child", "famil")) == kids and any(w in low for w in words):
+                return n
+        return ""
+    movie, tv = ("movie", "film"), ("tv", "show", "series")
+    return {"MOVIES_LIBRARY": pick(False, movie), "KIDS_MOVIES_LIBRARY": pick(True, movie),
+            "TV_LIBRARY": pick(False, tv), "KIDS_TV_LIBRARY": pick(True, tv)}
+
+
+def suggest(roots, kind):
+    """(main folder, kids folder) to offer first: a root folder with "kid" in its name is the kids one; failing
+    that, on Plex, _Kids inside the main folder."""
+    kid = next((r for r in roots if "kid" in r.lower()), "")
+    main = next((r for r in roots if r != kid and not (kid and r.startswith(kid + "/"))), "")
+    return main, kid or (f"{main}/_Kids" if main and kind == "plex" else "")
+
+
+# ---------------------------------------------------------------- the steps
+
+class Wizard:
+    """The answers so far, and one method per step. A step takes the posted form, checks it (raising Problem),
+    stores what it learned and returns the next step."""
+
+    def __init__(self, data_dir, model, env=None, settings=False):
+        self.data_dir, self.model = data_dir, model
+        self.env = env or {}    # the settings Curator runs with now: what a field shows before it is answered
+        self.settings = settings            # the Settings page of a running Curator, not the first setup
+        self.home, self.prefix = ("/settings", "/settings") if settings else ("/", "/setup")
+        self.v = {}             # the settings that will be saved
+        self.kind = ""
+        self.libraries = []     # library names on the server
+        self.roots = {}         # "radarr" / "sonarr": the root folders it has
+        self.done = set()
+
+    @classmethod
+    def reopen(cls, data_dir, model, env):
+        """The wizard with the saved answers, for the Settings page. Every step whose address still answers
+        counts as done; the first that doesn't is where the page opens."""
+        w = cls(data_dir, model, env, settings=True)
+        w.v = saved(data_dir)
+        w.kind = w.v.get("MEDIA_SERVER") or next((k for k, c in KINDS.items() if w.v.get(f"{c[1]}_URL")), "")
+        try:
+            if w.kind not in KINDS:
+                raise Problem("no server")
+            w.refresh_libraries()
+            w.done.add("server")
+            if all(w.v.get(k) in w.libraries for k, _ in LIBS):
+                w.done.add("libraries")
+            for name, label, _, _, _ in ARRS:
+                if w.v.get(f"{name.upper()}_URL"):
+                    w.roots[name] = check_arr(label, w.v[f"{name.upper()}_URL"], w.v.get(f"{name.upper()}_KEY", ""))
+            w.done.add("arr")
+            if all(w.v.get(f"{p}_ROOT") in w.roots[name] and w.v.get(f"KIDS_{p}_ROOT")
+                   for name, _, p, _, _ in ARRS if name in w.roots):
+                w.done.add("folders")
+            w.done |= {"claude", "options", "advanced"}
+        except Problem:
+            w.roots = {n: r for n, r in w.roots.items() if "arr" in w.done}
+        return w
+
+    def val(self, key, default=""):
+        """What a field shows: the answer given here, else what Curator runs with now, else the default."""
+        return self.v.get(key, self.env.get(key, default))
+
+    def server(self, form):
+        kind = form.get("kind", "")
+        if kind not in KINDS:
+            raise Problem("Choose which media server you use.")
+        cls, prefix, secret, port, _ = KINDS[kind]
+        url = clean_url(form.get("url"), f"http://{kind}.example.com:{port}")
+        key = form.get("key", "").strip() or (self.v.get(f"{prefix}_{secret}", "") if kind == self.kind else "")
+        if not key:
+            raise Problem(f"Enter the {cls.name} {'token' if secret == 'TOKEN' else 'API key'}.")
+        names = check_server(kind, url, key)
+        if not names:
+            raise Problem(f"{cls.name} answered, but it has no libraries yet. Add your libraries there first.")
+        for _, p, s, _, _ in KINDS.values():
+            self.v.pop(f"{p}_URL", None)
+            self.v.pop(f"{p}_{s}", None)
+        self.v.update({f"{prefix}_URL": url, f"{prefix}_{secret}": key, "MEDIA_SERVER": kind})
+        self.kind, self.libraries = kind, names
+        for k, g in guess(names).items():
+            if self.v.get(k) not in names:
+                self.v[k] = g
+        self.done.add("server")
+        return "libraries"
+
+    def refresh_libraries(self):
+        _, prefix, secret, _, _ = KINDS[self.kind]
+        self.libraries = check_server(self.kind, self.v[f"{prefix}_URL"], self.v[f"{prefix}_{secret}"])
+
+    def libraries_step(self, form):
+        chosen = {k: form.get(k, "") for k, _ in LIBS}
+        if any(c not in self.libraries for c in chosen.values()):
+            raise Problem("Choose a library for each of the four.")
+        if len(set(chosen.values())) < 4:
+            raise Problem("Each of the four has to be a different library. Curator moves titles between the main "
+                          "library and its kids library, so they can't be the same one.")
+        self.v.update(chosen)
+        self.done.add("libraries")
+        return "arr"
+
+    def arr(self, form):
+        found = {}
+        for name, label, _, _, port in ARRS:
+            up = name.upper()
+            raw = form.get(f"{name}_url", "").strip()
+            if not raw:
+                continue
+            url = clean_url(raw, f"http://{name}.example.com:{port}")
+            key = form.get(f"{name}_key", "").strip() or self.v.get(f"{up}_KEY", "")
+            if not key:
+                raise Problem(f"Enter the {label} API key ({label}: Settings, General), or empty its address to skip it.")
+            roots = check_arr(label, url, key)
+            if not roots:
+                raise Problem(f"{label} has no root folder yet. Add your library folder in {label} under Settings, "
+                              f"Media Management, Root Folders, then press Test and continue again. To set {label} "
+                              "up later, empty its address.")
+            found[name] = (url, key, roots)
+        for name, _, p, _, _ in ARRS:
+            up = name.upper()
+            if name not in found or self.v.get(f"{p}_ROOT") not in found[name][2]:
+                self.v.pop(f"{p}_ROOT", None)
+                self.v.pop(f"KIDS_{p}_ROOT", None)
+            if name not in found:
+                self.v.pop(f"{up}_URL", None)
+                self.v.pop(f"{up}_KEY", None)
+            if name in found:
+                self.v[f"{up}_URL"], self.v[f"{up}_KEY"] = found[name][:2]
+        self.roots = {name: f[2] for name, f in found.items()}
+        self.done.add("arr")
+        self.done.discard("folders")
+        return "folders" if self.roots else "claude"
+
+    def folders(self, form):
+        chosen = {}
+        for name, label, p, what, _ in ARRS:
+            if name not in self.roots:
+                continue
+            main, kids = form.get(f"{p}_ROOT", ""), form.get(f"KIDS_{p}_ROOT", "").strip()
+            kids = kids.rstrip("/") if len(kids) > 1 else kids
+            if main not in self.roots[name] or not kids:
+                raise Problem(f"Choose the main folder and give the kids folder for {what}.")
+            if main == kids:
+                raise Problem(f"The main folder and the kids folder for {what} have to be different.")
+            if self.kind != "plex" and kids.startswith(main + "/"):
+                raise Problem(f"On {KINDS[self.kind][0].name} the kids folder has to sit beside the main folder, not "
+                              f"inside it, or its titles show in both libraries. Give another folder for {what}.")
+            chosen[f"{p}_ROOT"], chosen[f"KIDS_{p}_ROOT"] = main, kids
+        self.v.update(chosen)
+        self.done.add("folders")
+        return "claude"
+
+    def claude(self, form):
+        judge = form.get("judge") or self.val("JUDGE", "claude")
+        if judge not in JUDGES:
+            raise Problem("Choose who decides.")
+        audience = " ".join(form.get("audience", "").split())[:200]
+        if judge == "llm":
+            service = form.get("llm_service") or "own"
+            if service not in SERVICES:
+                raise Problem("Choose the service.")
+            name, fixed, offered, keys_at, _ = SERVICES[service]
+            url = fixed or clean_url(form.get("llm_url", "") or self.val("LLM_URL"), "http://ollama.example.com:11434/v1")
+            model = form.get("llm_model", "").strip() or offered or self.val("LLM_MODEL")
+            if not model:
+                raise Problem("Enter the model's name as the service lists it, like <code>llama3.2:3b</code>.")
+            # A saved key goes only to the address it was saved for, never to a service picked later.
+            key = form.get("llm_key", "").strip() or (self.v.get("LLM_KEY", "") if url == self.v.get("LLM_URL") else "")
+            if fixed and not key:
+                raise Problem(f"{esc(name.split(' (')[0])} needs a key. Make one at{link(keys_at, keys_at.split('//')[1])} "
+                              "and paste it here.")
+            check_llm(url, model, key)
+            self.v.update({"LLM_URL": url, "LLM_MODEL": model})
+            self.v.pop("LLM_KEY", None)
+            if key:
+                self.v["LLM_KEY"] = key
+        if judge == "rules":
+            middle = form.get("middle") or self.val("RULES_MIDDLE", "ask")
+            if middle not in dict(MIDDLES):
+                raise Problem("Choose what happens to the titles in between.")
+            if form.get("rules_boxes"):     # the page's tick boxes; a form without them changes neither list
+                ratings, genres = rules_now(self, form)
+                if not ratings or not genres:
+                    raise Problem("Tick at least one kids rating and one kids genre, or the rules have nothing to go by.")
+                self.v.update({"RULES_KIDS_RATINGS": ",".join(ratings), "RULES_KIDS_GENRES": ",".join(genres)})
+            self.v["RULES_MIDDLE"] = middle
+        self.v["JUDGE"] = judge
+        if judge != "claude":
+            self.v["AUDIENCE"] = audience
+            self.done.add("claude")
+            return "options"
+        try:
+            budget = float(form.get("budget", "").strip() or "1.00")
+        except ValueError:
+            budget = -1
+        if not 0 < budget <= 1000:
+            raise Problem("The monthly budget is an amount in US dollars, like 1.00.")
+        key = form.get("key", "").strip()
+        if key:
+            check_claude(key, self.model)
+            self.v["ANTHROPIC_API_KEY"] = key
+        self.v["AUDIENCE"], self.v["MONTHLY_BUDGET_USD"] = audience, f"{budget:.2f}"
+        self.done.add("claude")
+        return "options"
+
+    def options(self, form):
+        tz = form.get("tz", "").strip() or "UTC"
+        try:
+            zoneinfo.ZoneInfo(tz)
+        except Exception:
+            raise Problem(f"<code>{esc(tz)}</code> isn't a time zone name. Use one like "
+                          "<code>America/Chicago</code> or <code>Europe/Berlin</code>, or UTC.") from None
+        at = re.fullmatch(r"(\d{1,2}):(\d{2})", form.get("run_at", "").strip() or "02:15")
+        if not at or int(at[1]) > 23 or int(at[2]) > 59:
+            raise Problem("The run time is hours and minutes on the 24-hour clock, like 02:15.")
+        password = form.get("password", "")
+        if password and len(password) < 8:
+            raise Problem("Make the page password at least 8 characters long.")
+        try:
+            groups = age_groups(form.get("age_groups", ""))
+        except ValueError as e:
+            raise Problem(str(e)) from None
+        tmdb = form.get("tmdb", "").strip() or ("" if form.get("tmdb_off") else self.v.get("TMDB_KEY", ""))
+        if form.get("tmdb", "").strip():
+            check_tmdb(tmdb)
+        url = key = ""
+        if self.kind == "plex" and form.get("tautulli_url", "").strip():
+            url = clean_url(form.get("tautulli_url"), "http://tautulli.example.com:8181")
+            key = form.get("tautulli_key", "").strip() or self.v.get("TAUTULLI_KEY", "")
+            if not key:
+                raise Problem("Enter the Tautulli API key (Tautulli: Settings, Web Interface), or empty its address "
+                              "to skip it.")
+            check_tautulli(url, key)
+        if form.get("password_off"):
+            self.v.pop("PAGE_PASSWORD", None)
+        elif password:
+            self.v["PAGE_PASSWORD"] = password
+        self.v.update({"TZ": tz, "RUN_AT": f"{int(at[1]):02d}:{at[2]}", "TMDB_KEY": tmdb,
+                       "AGE_GROUPS": ",".join(map(str, groups)),
+                       "PARENT_NOTES": "1" if form.get("notes") else "0", "TAUTULLI_URL": url, "TAUTULLI_KEY": key})
+        self.done.add("options")
+        return "advanced"
+
+    def advanced(self, form):
+        chosen = {}
+        plex = self.kind == "plex"
+        for key, label, _ in CHECKS:
+            if form.get(key) not in dict(CHECK_MODES):
+                raise Problem(f"Choose what to do about {label.lower()}.")
+            chosen[key] = form[key]
+        for key, label, _, default, low, high, plex_only in LIMITS:
+            if plex_only and not plex:
+                continue
+            text = form.get(key, "").strip() or str(default)
+            if not text.isdigit() or not low <= int(text) <= high:
+                raise Problem(f"&ldquo;{esc(label)}&rdquo; is a whole number from {low} to {high}.")
+            chosen[key] = str(int(text))
+        day = form.get("REPORT_WEEKDAY", "6")
+        if day not in map(str, range(7)):
+            raise Problem("Choose the day for the weekly email.")
+        labels = form.get("AGE_LABELS") or self.val("AGE_LABELS", "preview")
+        if labels not in dict(AGE_MODES):
+            raise Problem("Choose what to do about the age labels.")
+        self.v.update(chosen, REPORT_WEEKDAY=day, AGE_LABELS=labels)
+        self.done.add("advanced")
+        return "review"
+
+    def skip(self, step):
+        """Go on without answering an optional step. What is saved or set already stays, and nothing is tested."""
+        if step not in SKIPS:
+            raise Problem("This step needs an answer.")
+        if step == "advanced":
+            # Saved as shown, not left out: unset, Curator's own start for the two checks on Plex is live, and
+            # the page promises preview.
+            shown = [(k, "preview") for k, _, _ in CHECKS] + [(lim[0], str(lim[3])) for lim in LIMITS] + [("REPORT_WEEKDAY", "6")]
+            return self.advanced({k: self.val(k, default) for k, default in shown})
+        self.done.add(step)
+        return "advanced" if step == "options" else "folders" if self.roots and "folders" not in self.done else "claude"
+
+    def ready(self):
+        return {"server", "libraries"} <= self.done and ("folders" in self.done or not self.roots)
+
+    def ready_to_save(self):
+        return self.first_open() == "review"
+
+    def save(self):
+        if not self.ready():
+            raise Problem("Finish the earlier steps first.")
+        try:
+            write(self.data_dir, {k: v for k, v in self.v.items() if v != ""})
+        except OSError as e:
+            raise Problem(f"Couldn't save the settings: {esc(e.strerror or type(e).__name__)}. {UNWRITABLE}") from None
+
+    def first_open(self):
+        """The first step that still needs an answer."""
+        for s in STEPS:
+            if s == "folders" and not self.roots:
+                continue
+            if s not in self.done:
+                return s
+        return "review"
+
+
+UNWRITABLE = ("Curator's data folder isn't writable by the user Curator runs as. On Linux, run "
+              "<code>sudo chown 911:911 data</code> next to the Compose file; on a NAS or Unraid, see the guide. "
+              "Then reload this page. " + guide("unwritable", "How"))
+
+# ---------------------------------------------------------------- the pages
+
+CSS = """
+form.s{background:#fff;border:1px solid #e4e2dc;border-radius:8px;padding:20px 22px;margin:0 0 20px}
+.f{display:block;margin:0 0 16px}.f>span{display:block;font-weight:600;margin-bottom:4px}
+.f input[type=text],.f input[type=password],.f select{font:inherit;width:100%;padding:9px 11px;border:1px solid #cfccc3;
+  border-radius:6px;background:#fff;color:inherit}
+.f small,.hint{display:block;color:#6b6a64;font-size:13.5px;margin-top:4px;line-height:1.5}
+.pick{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px}
+.pick label{border:1px solid #cfccc3;border-radius:6px;padding:9px 14px;cursor:pointer;background:#fff;font-weight:500}
+.pick input{margin-right:6px}
+.f.t>span{display:inline;font-weight:500}.f.t input{margin-right:6px}
+.f input[type=text][list]{appearance:none}
+h3.g{font-size:15px;margin:22px 0 12px;padding-top:16px;border-top:1px solid #eeece6}
+.steps{color:#6b6a64;font-size:13.5px;margin:0 0 16px}.steps b{color:#1c1c1a}.steps a{color:inherit}
+.go{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:4px}
+.go button{padding:10px 18px;font-size:15px}
+ul.sum{list-style:none;padding:0;margin:0}ul.sum li{padding:8px 0;border-top:1px solid #eeece6}
+ul.sum li:first-child{border-top:0}ul.sum span{color:#6b6a64;display:block;font-size:13px}
+h3{font-size:15px;margin:26px 0 2px;padding-top:14px;border-top:1px solid #eeece6}
+.dg{text-align:right;font-size:13.5px;margin:-8px 0 8px}a.doc{color:inherit;white-space:nowrap}
+div.k{margin:0 0 6px}
+""" + BRAND_CSS
+# Step 1 has a hint for each server (class k k-<kind>). Once a server is ticked, the others' hints go; with
+# none ticked, or in a browser too old for :has(), all of them show, as they did before. No script needed.
+KIND_CSS = "".join(f"form.s:has(input[name=kind][value={k}]:checked) .k:not(.k-{k}){{display:none}}" for k in KINDS)
+CSS += KIND_CSS
+# The same on the "who decides" step: only the part for the picked choice (class j j-<judge>) and, under "a
+# model", only the picked service's fields and hint (class v v-<service>) stay on the page.
+CSS += "".join(f"form.s:has(select[name=judge] option[value={k}]:checked) .j:not(.j-{k}){{display:none}}" for k in JUDGES)
+CSS += "".join(f"form.s:has(select[name=llm_service] option[value={k}]:checked) .v:not(.v-{k}){{display:none}}" for k in SERVICES)
+CSS += ".j .pick label{font-weight:400;padding:7px 12px}"
+
+
+def field(label, name, value="", hint="", kind="text", placeholder="", more=""):
+    auto = "new-password" if kind == "password" else "off"      # keeps a browser from filling in its own
+    return (f'<label class="f"><span>{esc(label)}</span><input type="{kind}" name="{name}" value="{esc(value)}" '
+            f'placeholder="{esc(placeholder)}" autocomplete="{auto}" autocapitalize="off" spellcheck="false"{more}>'
+            + (f"<small>{hint}</small>" if hint else "") + "</label>")
+
+
+def choose(label, name, options, value, hint=""):
+    opts = '<option value="">Choose…</option>' + "".join(
+        f'<option value="{esc(o)}"{" selected" if o == value else ""}>{esc(o)}</option>' for o in options)
+    return (f'<label class="f"><span>{esc(label)}</span><select name="{name}">{opts}</select>'
+            + (f"<small>{hint}</small>" if hint else "") + "</label>")
+
+
+def tick(label, name, on, hint=""):
+    return (f'<label class="f t"><input type="checkbox" name="{name}" value="1"{" checked" if on else ""}> '
+            f'<span>{esc(label)}</span>' + (f"<small>{hint}</small>" if hint else "") + "</label>")
+
+
+def pick(label, name, options, value, hint=""):
+    """A select whose options are (value, text) pairs."""
+    opts = "".join(f'<option value="{esc(v)}"{" selected" if v == value else ""}>{esc(text)}</option>' for v, text in options)
+    return (f'<label class="f"><span>{esc(label)}</span><select name="{name}">{opts}</select>'
+            + (f"<small>{hint}</small>" if hint else "") + "</label>")
+
+
+def title(w):
+    return "Curator settings" if w.settings else "Set up Curator"
+
+
+def form_page(w, step, inner, button, error="", extra=""):
+    shown = [s for s in STEPS if s != "folders" or w.roots]
+    trail = " &nbsp;›&nbsp; ".join(
+        f"<b>{esc(TITLES[s])}</b>" if s == step
+        else f'<a href="{w.home}?step={s}">{esc(TITLES[s])}</a>' if s in w.done or (s == "review" and w.ready_to_save())
+        else esc(TITLES[s]) for s in shown)
+    if step in SKIPS and not w.settings:    # on the Settings page the line of steps at the top does this
+        extra += SKIP
+    if w.settings:
+        extra += '<a href="/">Back to the decide page</a>'
+    body = (f'<div class="steps">{trail}</div><div class="dg">{guide(step, "Guide to this step")}</div>'
+            + ("" if writable(w.data_dir) else pk.banner(UNWRITABLE, "error"))
+            + (pk.banner(error, "error") if error else "")
+            + f'<form class="s" method="post" action="{w.prefix}/{step}">{inner}'
+              f'<div class="go"><button class="primary">{esc(button)}</button>{extra}</div></form>')
+    sub = esc(TITLES[step]) if w.settings else f"Step {shown.index(step) + 1} of {len(shown)}: {esc(TITLES[step])}"
+    return pk.page(title(w), body, sub=sub, css=CSS, width=680)
+
+
+def render(w, step, error="", form=None):
+    form = form or {}
+    if step == "server":
+        kind = form.get("kind") or w.kind
+        prefix, secret = (KINDS[kind][1], KINDS[kind][2]) if kind in KINDS else ("", "")
+        url = form.get("url", w.v.get(f"{prefix}_URL", ""))
+        have = bool(prefix and w.v.get(f"{prefix}_{secret}"))
+        inner = ('<div class="f"><span>Which media server do you use?</span></div><div class="pick">'
+                 + "".join(f'<label><input type="radio" name="kind" value="{k}"{" checked" if k == kind else ""}>'
+                           f'{c[0].name}</label>' for k, c in KINDS.items()) + "</div>"
+                 + field("Its address", "url", url, "As Curator's container reaches it, with the port. "
+                         + " ".join(f'<span class="k k-{k}">{c[0].name} usually uses port {c[3]}.</span>' for k, c in KINDS.items())
+                         + " Start it with <code>https://</code> if that is how you open it in a browser.",
+                         placeholder="http://plex.example.com:32400")
+                 + field("Token or API key", "key", "", kind="password",
+                         placeholder="saved; leave empty to keep it" if have else "")
+                 # one hint per server; the CSS (KIND_CSS) leaves only the picked server's on the page
+                 + "".join(f'<div class="hint k k-{k}">{c[4]}{helplink(k, "key", c[0].name + " explains it")}</div>'
+                           for k, c in KINDS.items()) + "<br>")
+        return form_page(w, step, inner, "Test and continue", error)
+    if step == "libraries":
+        name = KINDS[w.kind][0].name
+        inner = (f'<div class="hint" style="margin:0 0 16px">Curator found these libraries in {name}. Say which is '
+                 "which. The kids libraries have to exist already; if one is missing, add it in "
+                 f"{name}, then press Look again.{helplink(w.kind, 'library', f'Adding a library in {name}')}"
+                 f"{guide('layout', 'The folder layout')}</div>"
+                 + "".join(choose(label, k, w.libraries, form.get(k, w.v.get(k, ""))) for k, label in LIBS))
+        return form_page(w, step, inner, "Continue", error,
+                         '<button name="again" value="1">Look again</button>')
+    if step == "arr":
+        inner = ('<div class="hint" style="margin:0 0 16px">Optional. Radarr and Sonarr do the moving, so their '
+                 "records stay right. Without them Curator still decides and labels every title, and moves "
+                 "nothing. Leave an address empty to skip it.</div>")
+        for name, label, _, _, port in ARRS:
+            up = name.upper()
+            inner += (field(f"{label} address", f"{name}_url", form.get(f"{name}_url", w.v.get(f"{up}_URL", "")),
+                            placeholder=f"http://{name}.example.com:{port}")
+                      + field(f"{label} API key", f"{name}_key", "", f"In {label}: Settings, General, API Key.",
+                              "password", "saved; leave empty to keep it" if w.v.get(f"{up}_KEY") else ""))
+        return form_page(w, step, inner, "Test and continue", error)
+    if step == "folders":
+        inner = ('<div class="hint" style="margin:0 0 16px">Curator moves a title between its main folder and its '
+                 "kids folder when its kids decision changes. Give the folders as Radarr and Sonarr see them, and "
+                 "keep each pair on the same disk so a move is a rename."
+                 + (" In Plex the kids folder is usually <code>_Kids</code> inside the main folder." if w.kind == "plex"
+                    else f" On {KINDS[w.kind][0].name} the kids folder sits beside the main folder.") + "</div>")
+        for name, label, p, what, _ in ARRS:
+            if name not in w.roots:
+                continue
+            main, kid = suggest(w.roots[name], w.kind)
+            inner += (choose(f"Main folder for {what}", f"{p}_ROOT", w.roots[name],
+                             form.get(f"{p}_ROOT", w.v.get(f"{p}_ROOT", main)), f"The root folders {label} has.")
+                      + field(f"Kids folder for {what}", f"KIDS_{p}_ROOT",
+                              form.get(f"KIDS_{p}_ROOT", w.v.get(f"KIDS_{p}_ROOT", kid)),
+                              f"The folder your kids library points at. It doesn't have to be a root folder in {label}.",
+                              placeholder=f"{main or '/media'}/_Kids" if w.kind == "plex" else "/media/Kids"))
+        return form_page(w, step, inner, "Continue", error)
+    if step == "claude":
+        have = bool(w.v.get("ANTHROPIC_API_KEY"))
+        have_llm = bool(w.v.get("LLM_KEY"))
+        service = form.get("llm_service") or service_of(w.val("LLM_URL"))
+        ratings, genres = rules_now(w, form)
+
+        def boxes(label, names, prefix, ticked, hint):
+            # genres are compared without case, as Curator does
+            on = {t.lower() for t in ticked}
+            return (f'<div class="f"><span>{esc(label)}</span><small>{hint}</small></div><div class="pick">'
+                    + "".join(f'<label><input type="checkbox" name="{prefix}{esc(n)}" value="1"'
+                              f'{" checked" if n.lower() in on else ""}>{esc(n)}</label>' for n in names) + "</div>")
+
+        def others(ticked, names):
+            known = {n.lower() for n in names}
+            return ", ".join(t for t in ticked if t.lower() not in known)
+
+        simple = ('<input type="hidden" name="rules_boxes" value="1">'
+                  '<div class="hint" style="margin:0 0 16px">A title with a kids rating <b>and</b> a kids genre is for '
+                  "kids; one with neither is not. Nothing is sent anywhere. You can move to a model later in "
+                  "Settings, and it then looks at these titles again. There are no parent tips and no logo check "
+                  "without a model.</div>"
+                  + boxes("Kids ratings", RATINGS, "r_", ratings, "The ratings your family counts as made for kids.")
+                  + field("Other kids ratings", "more_ratings", form.get("more_ratings", others(ratings, RATINGS)),
+                          "For ratings from another country's system, with commas between them, written exactly "
+                          "as your media server shows them on a title's page.", placeholder="gb/U, de/0")
+                  + boxes("Kids genres", GENRES, "g_", genres, "As your media server names them.")
+                  + field("Other kids genres", "more_genres", form.get("more_genres", others(genres, GENRES)),
+                          "With commas between them.", placeholder="Anime")
+                  + pick("Titles with a kids genre but another rating, or none", "middle", MIDDLES,
+                         form.get("middle", w.val("RULES_MIDDLE", "ask")),
+                         "A title with a kids rating but no kids genre always waits for you on Curator's page."))
+        audience = field("Who are the children?", "audience", form.get("audience", w.v.get("AUDIENCE", "")),
+                         "The one thing Claude (or the model) is told about them. Ages are enough.", placeholder="ages 3 and 6")
+        # one hint per service; the CSS leaves only the picked one's on the page
+        hints = "".join(f'<div class="hint v v-{k}" style="margin:0 0 16px">{esc(s[4])} Make a key at'
+                        f'{link(s[3], s[3].split("//")[1])}. If no model is named below, Curator uses '
+                        f"<code>{esc(s[2])}</code>.</div>" for k, s in SERVICES.items() if s[1])
+        model = ("<h3>A model</h3>"
+                 + pick("Which service?", "llm_service", [(k, s[0]) for k, s in SERVICES.items()], service,
+                        "The model gets the same question Claude would: your family's rules and the public facts "
+                        "about a title (name, year, rating, genres, synopsis). Small models make more mistakes.")
+                 + hints
+                 + '<div class="v v-own">'
+                 + field("Address", "llm_url", form.get("llm_url", "" if w.val("LLM_URL") in HOSTED else w.val("LLM_URL")),
+                         "Any service that speaks the OpenAI format. For Ollama it ends in <code>/v1</code>.",
+                         placeholder="http://ollama.example.com:11434/v1") + "</div>"
+                 + field("Model name", "llm_model", form.get("llm_model", w.val("LLM_MODEL")),
+                         "As the service lists it. For a free service, leave it empty to use the one named above.",
+                         placeholder="llama3.2:3b")
+                 + field("Key", "llm_key", "", "Ollama and LM Studio don't need one.",
+                         "password", "saved; leave empty to keep it" if have_llm else ""))
+        claude = ("<h3>Claude</h3>"
+                  + field("Anthropic API key", "key", "", "Optional for now: a preview run sends nothing to Claude. "
+                          "Make a key just for Curator at console.anthropic.com and set a spend limit on it there.",
+                          "password", "saved; leave empty to keep it" if have else "")
+                  + field("Monthly budget for Claude, in US dollars", "budget",
+                          form.get("budget", w.v.get("MONTHLY_BUDGET_USD", "1.00")),
+                          "Curator stops asking Claude for the month when this is reached. A library of a few "
+                          "thousand titles usually costs well under a dollar to sort."))
+        inner = (pick("Who decides which titles are for kids?", "judge", JUDGES.items(), form.get("judge") or first_judge(w),
+                      "Simple works right away and costs nothing. You can change this later in Settings."
+                      + guide("judge", "Compare the three"))
+                 + f'<div class="j j-rules"><h3>Simple</h3>{simple}</div>'
+                 + f'<div class="j j-llm">{model}</div>'
+                 + f'<div class="j j-claude">{claude}</div>'
+                 + f'<div class="j j-llm j-claude">{audience}</div>')
+        return form_page(w, step, inner, "Test and continue", error)
+    if step == "options":
+        name = KINDS[w.kind][0].name
+        have = bool(w.v.get("PAGE_PASSWORD"))
+        zones = "".join(f'<option value="{esc(z)}">' for z in sorted(zoneinfo.available_timezones()))
+        inner = (field("Password for Curator's page", "password", "",
+                       "Recommended. The page then asks for a login: user <code>"
+                       + esc(w.val("PAGE_USER", "curator")) + "</code> and this password. Without one, the page "
+                       "asks for a code from Curator's log, new each time it starts." + (" A password set in <code>.env</code> is in use; one "
+                       "given here takes its place." if w.env.get("PAGE_PASSWORD") and not have else "") + guide("password"),
+                       "password", "saved; leave empty to keep it" if have else "at least 8 characters")
+                 + (tick("Remove the saved password", "password_off", form.get("password_off")) if have else "")
+                 + field("Time zone", "tz", form.get("tz", w.val("TZ", "UTC")), "For the run time and the times in "
+                         "the log. Start typing a city.", placeholder="America/Chicago", more=' list="zones"')
+                 + f'<datalist id="zones">{zones}</datalist>'
+                 + field("Nightly run at", "run_at", form.get("run_at", w.val("RUN_AT", "02:15")),
+                         "24-hour clock, in that time zone.", placeholder="02:15")
+                 + tick("Write parent tips into the summaries", "notes",
+                        form.get("notes") if form else w.val("PARENT_NOTES", "0") == "1",
+                        f"Claude writes a short tip for parents about each kids title. Ticked, Curator adds it to "
+                        f"the title's summary in {name}." + guide("notes"))
+                 + field("Age groups", "age_groups", form.get("age_groups", w.val("AGE_GROUPS")),
+                         "Optional. Ages with commas between them. Curator then labels each kids title with the "
+                         "youngest group it suits (<code>age-4</code>, <code>age-7</code>, <code>age-10</code>), and "
+                         f"you let each child's {name} account see only the labels for their age. Leave empty for "
+                         "one kids library with no age groups." + guide("ages")
+                         + guide(f"ages-{w.kind}", f"Restricting an account in {name}"), placeholder="4, 7, 10")
+                 + '<h3 class="g">Extras</h3>'
+                 + field("TMDb API key", "tmdb", "", "Optional. Adds TMDb's keywords to what Claude is told about a "
+                         "title, which makes its decisions better. Free at themoviedb.org: Settings, API, the "
+                         "<b>API Key</b> (not the read access token).", "password",
+                         "saved; leave empty to keep it" if w.v.get("TMDB_KEY") else "")
+                 + (tick("Remove the saved TMDb key", "tmdb_off", form.get("tmdb_off")) if w.v.get("TMDB_KEY") else ""))
+        if w.kind == "plex":
+            inner += (field("Tautulli address", "tautulli_url", form.get("tautulli_url", w.v.get("TAUTULLI_URL", "")),
+                            "Optional. With Tautulli, Curator keeps Most Watched collections in each library. "
+                            "Leave empty to skip it." + guide("tautulli"), placeholder="http://tautulli.example.com:8181")
+                      + field("Tautulli API key", "tautulli_key", "", "In Tautulli: Settings, Web Interface, API Key.",
+                              "password", "saved; leave empty to keep it" if w.v.get("TAUTULLI_KEY") else ""))
+        return form_page(w, step, inner, "Test and continue", error)
+    if step == "advanced":
+        plex = w.kind == "plex"
+        inner = ('<div class="hint" style="margin:0 0 16px">These work as they are. Press Continue to keep them.</div>')
+        inner += "".join(pick(label, key, CHECK_MODES, form.get(key, w.val(key, "preview")), hint + guide(key))
+                         for key, label, hint in CHECKS)
+        if w.val("AGE_GROUPS"):
+            inner += pick("Age group labels", "AGE_LABELS", AGE_MODES, form.get("AGE_LABELS", w.val("AGE_LABELS", "preview")),
+                          "Preview shows the list on Curator's Age groups page without labelling anything."
+                          + guide("AGE_LABELS"))
+        inner += '<h3 class="g">Limits</h3>'
+        inner += "".join(field(label, key, form.get(key, w.val(key, str(default))),
+                               hint + (guide(key) if key in GUIDES else ""))
+                         for key, label, hint, default, _, _, plex_only in LIMITS if plex or not plex_only)
+        inner += pick("Weekly email on", "REPORT_WEEKDAY", [(str(i), d) for i, d in enumerate(DAYS)],
+                      form.get("REPORT_WEEKDAY", w.val("REPORT_WEEKDAY", "6")),
+                      "Only sent when the email settings are set; they are not on this page."
+                      + guide("email", "Set up the email"))
+        return form_page(w, step, inner, "Continue", error)
+    # review
+    name = KINDS[w.kind][0].name
+    prefix = KINDS[w.kind][1]
+    rows = [(name, w.v.get(f"{prefix}_URL", "")),
+            ("Libraries", ", ".join(w.v.get(k, "") for k, _ in LIBS))]
+    for arr_name, label, p, _, _ in ARRS:
+        rows.append((label, f'{w.v[f"{arr_name.upper()}_URL"]}: {w.v.get(f"{p}_ROOT", "")} and {w.v.get(f"KIDS_{p}_ROOT", "")}'
+                     if arr_name in w.roots else "not set up (no moves)"))
+    judge = w.val("JUDGE", "claude")
+    if judge == "rules":
+        ratings, genres = rules_now(w, {})
+        rows += [("Who decides", "the rules; titles in between: " + dict(MIDDLES)[w.val("RULES_MIDDLE", "ask")].split(":")[0].lower()),
+                 ("Kids ratings and genres", f'{", ".join(ratings)}; {", ".join(genres)}')]
+    elif judge == "llm":
+        rows += [("Who decides", f'the model {w.val("LLM_MODEL")} at {w.val("LLM_URL")}'),
+                 ("Children", w.v.get("AUDIENCE") or "not said")]
+    else:
+        rows += [("Who decides", "Claude"),
+                 ("Claude key", "saved" if w.v.get("ANTHROPIC_API_KEY") else "none yet (preview runs don't need one)"),
+                 ("Children", w.v.get("AUDIENCE") or "not said"),
+                 ("Monthly budget", f'${w.v.get("MONTHLY_BUDGET_USD", "1.00")}')]
+    rows += [
+             ("Page password", "saved" if w.v.get("PAGE_PASSWORD") else "set in .env" if w.env.get("PAGE_PASSWORD")
+              else "none: the page asks for a code from the log"),
+             ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}'),
+             ("Parent tips in summaries", "yes" if w.val("PARENT_NOTES", "0") == "1" else "no"),
+             ("Age groups", f'{w.val("AGE_GROUPS").replace(",", ", ")} (labels: {w.val("AGE_LABELS", "preview")})'
+              if w.val("AGE_GROUPS") else "none"),
+             ("TMDb key", "saved" if w.v.get("TMDB_KEY") else "none")]
+    if w.kind == "plex":
+        rows += [("Tautulli", w.v.get("TAUTULLI_URL") or "not set up (no Most Watched)")]
+    modes = {"preview": "preview", "live": "live", "off": "off"}
+    rows += [("Match check, logo check", f'{modes.get(w.val("MATCH_FIX", "preview"), "preview")}, '
+                                         f'{modes.get(w.val("LOGO_CHECK", "preview"), "preview")}')]
+    if w.settings:
+        note = ("Saving restarts Curator with these settings. It takes a few seconds, and a nightly run in progress "
+                "has to finish first.")
+    else:
+        note = ("Saving restarts Curator in <b>preview</b>: it reads your library and lists what it would do, and "
+                "changes nothing. Keys are never shown again on this page." + guide("live", "What to do next")
+                + guide(f"child-{w.kind}", f"A child's account in {name}"))
+    inner = ('<ul class="sum">' + "".join(f"<li><span>{esc(a)}</span>{esc(b)}</li>" for a, b in rows) + "</ul>"
+             f'<div class="hint" style="margin:14px 0 16px">{note}</div>')
+    return form_page(w, step, inner, "Save and restart Curator" if w.settings else "Save and start Curator", error)
+
+
+def code_page(settings=False, error="", page=False):
+    """The page that asks for the code from the log: before the first setup, or (settings) before Curator's
+    pages when no page password is set. `page` is the decide page's own: after the code it goes back there."""
+    what, prefix = ("Page", "") if settings and page else ("Settings", "/settings") if settings else ("Setup", "/setup")
+    why = ("Curator printed it to its log just now: <code>docker compose logs curator</code>. The page has no "
+           "password, so the code keeps it closed to anyone else on your network. It changes each time Curator "
+           "starts; set a page password to get a login instead."
+           if settings else
+           "Curator printed it to its log when it started: <code>docker compose logs curator</code>. It keeps "
+           "this page closed to anyone else on your network.")
+    body = ((pk.banner(error, "error") if error else "")
+            + f'<form class="s" method="post" action="{prefix}/code">'
+            + field(f"{what} code", "code", "", why, placeholder="xxxx-xxxx")
+            + '<div class="go"><button class="primary">Continue</button>'
+            + ('<a href="/">Back to the decide page</a>' if settings and not page else "") + "</div></form>")
+    return pk.page("Curator" if settings and page else "Curator settings" if settings else "Set up Curator", body,
+                   sub=f"Enter the {what.lower()} code to {'go on' if settings else 'begin'}", css=CSS, width=680)
+
+
+def done_page(settings=False, judge="claude"):
+    """The page after Save. Only Claude or a model leaves a preview.jsonl (the rules send nothing anywhere)."""
+    sent = ("" if judge == "rules" else
+            " <code>preview.jsonl</code> in Curator's data folder holds exactly what would be sent to "
+            + ("Claude." if judge == "claude" else "the model."))
+    if settings:
+        body = (pk.banner("Saved. Curator is restarting with the new settings.", "ok")
+                + "<p>This page goes back to the decide page in a few seconds.</p>")
+        return pk.page("Curator settings", body, sub="Done", css=CSS, width=680, refresh="8;url=/")
+    body = (pk.banner("Saved. Curator is restarting in preview mode.", "ok")
+            + "<p>This page turns into the decide page in a few seconds. Next:</p><ol>"
+              "<li>Run a preview now: open <b>Tools</b> on the decide page and press <b>Run now</b>.</li>"
+              f"<li>Read the log on the Tools page: it lists what each title would get.{sent}</li>"
+              "<li>When it looks right, go live under <b>Going live</b> on the Tools page, one step at a time.</li></ol>"
+              "<p>To change an answer later, use the <b>Settings</b> link on the decide page.</p>")
+    return pk.page("Set up Curator", body, sub="Done", css=CSS, width=680, refresh="8;url=/")
+
+
+# ---------------------------------------------------------------- serving it
+
+class Flow:
+    """The wizard's pages and posts, for whichever server shows them: the first-run server below, or Curator's
+    own page server for its Settings page. `make` builds the Wizard when the pages are first opened; `code`
+    (when set) has to be entered first; `guard` is a lock to hold from the save until the restart."""
+
+    def __init__(self, make, settings=False, code=None, guard=None, on_code=None):
+        self.make, self.settings, self.code, self.guard, self.on_code = make, settings, code, guard, on_code
+        self.w = None
+        self.home = self.prefix = "/settings"
+        if not settings:
+            self.home, self.prefix = "/", "/setup"
+        self.cookie = "curator_settings" if settings else "curator_setup"
+        self.lock, self.finished = threading.Lock(), threading.Event()
+        self.guess_lock, self.wrong, self.closed_until = threading.Lock(), 0, 0.0
+
+    def allowed(self, h):
+        if not self.code:
+            return True
+        try:
+            jar = http.cookies.SimpleCookie(h.headers.get("Cookie", ""))
+        except http.cookies.CookieError:
+            return False
+        got = jar[self.cookie].value if self.cookie in jar else ""
+        return hmac.compare_digest(got.encode(), self.code.encode())
+
+    def try_code(self, given):
+        """True for the right code, False for a wrong one, None for a guess that wasn't looked at. After a wrong
+        code every guess is turned away unread for a second (for 30 seconds after five wrong in a row), so
+        sending many at once doesn't make guessing any faster."""
+        with self.guess_lock:
+            now = time.monotonic()
+            if now < self.closed_until:
+                return None
+            if hmac.compare_digest((given or "").strip().lower().encode(), self.code.encode()):
+                self.wrong = 0
+                return True
+            self.wrong += 1
+            self.closed_until = now + (1 if self.wrong < 5 else 30)
+            return False
+
+    def ask(self, h, page=False):
+        """Show the page that asks for the code."""
+        if self.on_code:
+            self.on_code()
+        h.reply(200, code_page(self.settings, page=page), pk.HTML)
+
+    def enter(self, h, form, to=None, page=False):
+        """A posted code: the cookie and on to `to` (the flow's own first page unless given), or the code page again."""
+        ok = self.try_code(form.get("code", ""))
+        if ok:
+            return h.reply(303, "", headers={
+                "Location": to or self.home,
+                "Set-Cookie": f"{self.cookie}={self.code}; HttpOnly; SameSite=Strict; Path=/"})
+        why = ("That isn't the code in the log. Curator makes a new one each time it starts, so use the latest."
+               if ok is False else "Too many wrong codes. Wait a moment and try again.")
+        h.reply(200 if ok is False else 429, code_page(self.settings, why, page), pk.HTML)
+
+    def wizard(self):
+        if self.w is None:
+            self.w = self.make()
+        return self.w
+
+    def get(self, h):
+        if not self.allowed(h):
+            return self.ask(h)
+        asked = urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query).get("step", [""])[0]
+        with self.lock:
+            w = self.wizard()
+            ok = asked in w.done or asked == w.first_open() or (asked == "review" and w.ready_to_save())
+            h.reply(200, render(w, asked if ok and asked in STEPS else w.first_open()), pk.HTML)
+
+    def post(self, h, path, form):
+        """`form` is the posted form as a dict; the caller has refused cross-site posts already."""
+        if path == f"{self.prefix}/code" and self.code:
+            return self.enter(h, form)
+        if not self.allowed(h):
+            return h.reply(303, "", headers={"Location": self.home})
+        step = path[len(self.prefix) + 1:] if path.startswith(self.prefix + "/") else ""
+        if step not in STEPS:
+            return h.reply(404, "not found")
+        with self.lock:
+            w = self.wizard()
+            steps = {"server": w.server, "libraries": w.libraries_step, "arr": w.arr, "folders": w.folders,
+                     "claude": w.claude, "options": w.options, "advanced": w.advanced}
+            try:
+                if step == "review":
+                    if not w.ready_to_save():
+                        raise Problem("Finish the earlier steps first.")
+                    if self.guard and not self.guard.acquire(timeout=5):
+                        raise Problem("Curator is doing its nightly run. Save again in a few minutes.")
+                    try:
+                        w.save()
+                    except Problem:
+                        if self.guard:
+                            self.guard.release()
+                        raise
+                    h.reply(200, done_page(self.settings, w.val("JUDGE", "claude")), pk.HTML)
+                    self.finished.set()
+                    return
+                if step != "server" and "server" not in w.done:
+                    raise Problem("Start with the media server.")
+                if step == "libraries" and form.get("again"):
+                    w.refresh_libraries()
+                    return h.reply(200, render(w, step, form=form), pk.HTML)
+                nxt = w.skip(step) if form.get("skip") else steps[step](form)
+                if w.settings and w.ready_to_save():
+                    nxt = "review"          # changing one answer goes straight back to the overview
+            except Problem as p:
+                shown = step if step == "server" or "server" in w.done else w.first_open()
+                return h.reply(200, render(w, shown, str(p), form), pk.HTML)
+        h.reply(303, "", headers={"Location": f"{self.home}?step={nxt}"})
+
+
+def new_code():
+    return f"{secrets.token_hex(2)}-{secrets.token_hex(2)}"
+
+
+# Names a home server is opened by. A request for any other name is turned away, because that is how a web
+# page elsewhere gets a browser to talk to a server at home (it points a name of its own at the server's address).
+HOME_NAMES = (".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".localhost")
+
+
+def page_hosts(env):
+    """The extra names Curator's pages answer to: the one in PAGE_URL, and any in PAGE_HOSTS (comma-separated)."""
+    names = {n.strip().lower() for n in (env or {}).get("PAGE_HOSTS", "").split(",")}
+    try:
+        names.add(urllib.parse.urlsplit((env or {}).get("PAGE_URL", "")).hostname or "")
+    except ValueError:
+        pass
+    return frozenset(names - {""})
+
+
+def host_ok(header, also=()):
+    """True when the Host header is an address, localhost, a name without a dot, a home name (HOME_NAMES) or
+    one of `also`."""
+    try:
+        name = (urllib.parse.urlsplit("//" + (header or "").strip()).hostname or "").rstrip(".")
+    except ValueError:
+        return False
+    if not name:
+        return False
+    try:
+        ipaddress.ip_address(name)
+        return True
+    except ValueError:
+        pass
+    return name == "localhost" or "." not in name or name.endswith(HOME_NAMES) or name in also
+
+
+def refused_host(h, also=()):
+    """Replies 403 and returns True when the request was sent to a name Curator doesn't answer to."""
+    if host_ok(h.headers.get("Host"), also):
+        return False
+    h.reply(403, "Curator doesn't answer to this name. Open the page by the server's IP address, or set PAGE_URL "
+                 "(or PAGE_HOSTS) to the name you use and restart Curator.")
+    return True
+
+
+def read_form(h):
+    """The posted form as a dict, or None after refusing the request (only this page may post)."""
+    origin = h.headers.get("Origin")
+    if h.headers.get("Sec-Fetch-Site") == "cross-site" or (
+            origin is not None and urllib.parse.urlsplit(origin).netloc != h.headers.get("Host")):
+        h.reply(403, "cross-site request refused")
+        return None
+    try:
+        length = int(h.headers.get("Content-Length") or 0)
+    except ValueError:
+        h.reply(400, "bad request")
+        return None
+    if not 0 <= length <= 65536:
+        h.reply(413, "too large")
+        return None
+    return {k: v[0] for k, v in urllib.parse.parse_qs(h.rfile.read(length).decode("utf-8", "replace")).items()}
+
+
+def serve(port, data_dir, model, log=print, env=None):
+    """Serve the setup page until the settings are saved, then return (the caller restarts Curator)."""
+    flow = Flow(lambda: Wizard(data_dir, model, env), code=new_code())
+    hosts = page_hosts(env if env is not None else os.environ)
+
+    class Handler(pk.PageHandler):
+        def get(self, path):
+            if path == "/favicon.ico":
+                return self.reply(200, LOGO, "image/svg+xml", ICON_HEADERS)
+            if path != "/":
+                return False
+            if not refused_host(self, hosts):
+                flow.get(self)
+
+        def do_POST(self):
+            if refused_host(self, hosts):
+                return
+            form = read_form(self)
+            if form is not None:
+                flow.post(self, self.path.split("?")[0], form)
+
+    pk.start_server(port, Handler)
+    log(f"no media server is set yet: open the setup page on port {port} of this machine "
+        f"(http://localhost:{port} with the example Compose file)")
+    log(f"setup code: {flow.code}")
+    if not writable(data_dir):
+        log(f"the data folder {data_dir} isn't writable by uid {os.getuid()}: give the folder to that user (on Linux: "
+            f"sudo chown 911:911 data), or the setup can't be saved")
+    flow.finished.wait()
+    time.sleep(1.5)     # let the last page reach the browser
+    log("setup saved; restarting with the new settings")
