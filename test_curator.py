@@ -21,7 +21,8 @@ from unittest import mock
 for k in list(os.environ):
     if k.split("_")[0] in ("PLEX", "RADARR", "SONARR", "TAUTULLI", "MOVIES", "TV", "KIDS", "PAGE", "PRICE", "JELLYFIN", "EMBY",
                            "MEDIA", "LLM", "RULES", "AGE", "CA") \
-            or k in ("AUDIENCE", "POLICY_FILE", "CLAUDE_MODEL", "MONTHLY_BUDGET_USD", "MAX_CALLS_PER_RUN", "JUDGE"):
+            or k in ("AUDIENCE", "POLICY_FILE", "CLAUDE_MODEL", "CLAUDE_URL", "CLAUDE_URL_KEY", "MONTHLY_BUDGET_USD",
+                     "MAX_CALLS_PER_RUN", "JUDGE"):
         del os.environ[k]
 os.environ["DATA_DIR"] = tempfile.mkdtemp()
 os.environ["POLICY_FILE"] = "/nonexistent/policy.txt"
@@ -522,6 +523,47 @@ class FakeClaude:
         usage = types.SimpleNamespace(input_tokens=1_000_000, output_tokens=0)
         v = curator.VERDICT(verdict="kids", confidence="high", reason="Claude says so", parent_note="")
         return types.SimpleNamespace(usage=usage, stop_reason="end_turn", parsed_output=v)
+
+
+class ClaudeAddress(unittest.TestCase):
+    """CLAUDE_URL: a gateway of your own first, the Anthropic API when it fails."""
+
+    def tearDown(self):
+        importlib.reload(curator)
+
+    def client(self, gateway, api, **env):
+        c = reloaded(**env)
+        cl = c.ClaudeClient()
+        cl.gateway, cl.api = gateway, api
+        return c, cl
+
+    def test_the_gateway_answers_first(self):
+        c, cl = self.client(FakeClaude(), FakeClaude(), CLAUDE_URL="http://gw.example.com:8000", ANTHROPIC_API_KEY="k")
+        self.assertEqual(cl.messages.parse(model="m").parsed_output.reason, "Claude says so")
+        self.assertEqual((cl.gateway.calls, cl.api.calls), (1, 0))
+
+    def test_the_api_answers_when_the_gateway_fails_and_three_misses_skip_it(self):
+        down = FakeClaude(curator.anthropic.APIConnectionError(request=mock.Mock()))
+        c, cl = self.client(down, FakeClaude(), CLAUDE_URL="http://gw.example.com:8000", ANTHROPIC_API_KEY="k")
+        for _ in range(5):
+            cl.messages.parse(model="m")
+        self.assertEqual((down.calls, cl.api.calls), (3, 5))
+
+    def test_without_an_api_key_the_gateway_error_stands(self):
+        down = FakeClaude(curator.anthropic.APIConnectionError(request=mock.Mock()))
+        c, cl = self.client(down, None, CLAUDE_URL="http://gw.example.com:8000")
+        with self.assertRaises(curator.anthropic.APIConnectionError):
+            cl.messages.parse(model="m")
+        self.assertTrue(c.has_claude())                                       # the address alone is enough
+
+    def test_settings(self):
+        c = reloaded(CLAUDE_URL="http://gw.example.com:8000/", CLAUDE_URL_KEY="gk")
+        cl = c.ClaudeClient()
+        self.assertEqual((str(cl.gateway.base_url).rstrip("/"), cl.gateway.max_retries, cl.api),
+                         ("http://gw.example.com:8000", 0, None))
+        self.assertIn("CLAUDE_URL_KEY", c.SECRETS)                            # it can come from a file
+        self.assertFalse(reloaded().has_claude())
+        self.assertIsNone(reloaded(ANTHROPIC_API_KEY="k").ClaudeClient().gateway)
 
 
 class LlmFallback(unittest.TestCase):

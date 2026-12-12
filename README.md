@@ -293,6 +293,12 @@ page in the same way. You don't need a key or a model to start: the setup page s
 
 Without the setup page (settings in `.env`), `JUDGE` is `claude` unless you set it.
 
+**Claude through a gateway (`CLAUDE_URL`).** If you run a gateway that speaks the Anthropic API, set
+`CLAUDE_URL` to its address (and `CLAUDE_URL_KEY` if it wants a key). Every Claude call, the logo check
+included, goes there first; when it fails, the same call goes to the Anthropic API with `ANTHROPIC_API_KEY`,
+if you set one. After three failures in a row Curator goes straight to the API for the rest of the run. Calls
+through either count against `MONTHLY_BUDGET_USD` at Claude's price.
+
 **A free AI service (`JUDGE=llm`).** The setup page lists three that have a free tier and need only a key:
 it fills in the address and a model for you, and tests the key before saving.
 
@@ -376,7 +382,8 @@ are refused, which keeps a web page elsewhere from reaching Curator through your
 | `MEDIA_SERVER` | empty | `plex`, `jellyfin` or `emby`; only needed when more than one pair is set |
 | `LABEL_KIDS`, `LABEL_NOT_KIDS` | `kids`, `not-kids` (Plex); `curator-kids`, `curator-not-kids` (Jellyfin, Emby) | the names of your own labels |
 | `JUDGE` | `claude` | who decides: `claude`, `llm` or `rules`; see [Who decides](#who-decides) |
-| `ANTHROPIC_API_KEY` | none | required for `MODE=live` with `JUDGE=claude` |
+| `ANTHROPIC_API_KEY` | none | required for `MODE=live` with `JUDGE=claude`, unless `CLAUDE_URL` is set |
+| `CLAUDE_URL`, `CLAUDE_URL_KEY` | none | a gateway of your own that speaks the Anthropic API, and its key: every Claude call (decisions, tips, the logo check) goes there first and to the Anthropic API when it fails |
 | `LLM_URL`, `LLM_MODEL`, `LLM_KEY` | none | `JUDGE=llm`: the OpenAI-compatible address (a free AI service or your own model), the model name, and a key if the service wants one |
 | `LLM_TIMEOUT` | `300` | seconds to wait for one answer from that model |
 | `LLM_FALLBACK` | `off` | `claude`: when that model doesn't answer, Claude does (needs `ANTHROPIC_API_KEY`; within `MONTHLY_BUDGET_USD`) |

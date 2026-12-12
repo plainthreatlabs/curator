@@ -368,6 +368,14 @@ def check_claude(key, model):
                       "access, or leave the key empty for now and add it later.") from None
 
 
+def check_gateway(url, key):
+    """Asks an address that speaks the Anthropic API (CLAUDE_URL) for its models: proves it answers, and takes the key."""
+    try:
+        fetch(f"{url}/v1/models", {"x-api-key": key or "none", "anthropic-version": "2023-06-01"})
+    except Exception as e:
+        raise Problem(explain(e, "a Claude address", url)) from None
+
+
 def check_llm(url, model, key=""):
     """Asks an OpenAI-compatible service (Gemini, Groq, Ollama, ...) for its models and looks for this one."""
     auth = {"Authorization": f"Bearer {key}"} if key else {}
@@ -596,7 +604,7 @@ class Wizard:
                 self.v["LLM_KEY"] = key
             self.v["LLM_FALLBACK"] = "off"
             if form.get("llm_fallback"):
-                if not (form.get("key", "").strip() or self.val("ANTHROPIC_API_KEY")):
+                if not (form.get("key", "").strip() or self.val("ANTHROPIC_API_KEY") or form.get("claude_url", "").strip()):
                     raise Problem("Claude can stand in only with an Anthropic API key. Paste one, or untick the box.")
                 self.claude_key(form)
                 self.v["LLM_FALLBACK"] = "claude"
@@ -631,6 +639,17 @@ class Wizard:
             check_claude(key, self.model)
             self.v["ANTHROPIC_API_KEY"] = key
         self.v["MONTHLY_BUDGET_USD"] = f"{budget:.2f}"
+        if "claude_url" not in form:        # a form without the field changes nothing
+            return
+        url = form["claude_url"].strip()
+        if not url:
+            self.v.update({"CLAUDE_URL": "", "CLAUDE_URL_KEY": ""})
+            return
+        url = clean_url(url, "http://gateway.example.com:8000")
+        # A saved key goes only to the address it was saved for, never to one typed later.
+        gkey = form.get("claude_url_key", "").strip() or (self.v.get("CLAUDE_URL_KEY", "") if url == self.v.get("CLAUDE_URL") else "")
+        check_gateway(url, gkey)
+        self.v.update({"CLAUDE_URL": url, "CLAUDE_URL_KEY": gkey})
 
     def options(self, form):
         tz = form.get("tz", "").strip() or "UTC"
@@ -949,6 +968,13 @@ def render(w, step, error="", form=None):
                           "nothing to Claude. Needed now when Claude stands in for the model. Make a key just for "
                           "Curator at console.anthropic.com and set a spend limit on it there.",
                           "password", keep=have)
+                  + field("Claude address (optional)", "claude_url",
+                          form.get("claude_url", w.val("CLAUDE_URL")),
+                          "Only for a gateway of your own that speaks the Anthropic API. Curator asks it first, "
+                          "and the Anthropic API with the key above when it fails. Leave empty to use the API only.",
+                          placeholder="http://gateway.example.com:8000")
+                  + field("Its key", "claude_url_key", "", "If the gateway wants one.", "password",
+                          keep=bool(w.v.get("CLAUDE_URL_KEY")))
                   + field("Monthly budget for Claude, in US dollars", "budget",
                           form.get("budget", w.v.get("MONTHLY_BUDGET_USD", "1.00")),
                           "Curator stops asking Claude for the month when this is reached. A library of a few "
@@ -1046,6 +1072,7 @@ def render(w, step, error="", form=None):
     else:
         rows += [("Who decides", "Claude", "claude"),
                  ("Claude key", "saved" if w.v.get("ANTHROPIC_API_KEY") else "none yet (preview runs don't need one)", "claude"),
+                 *([("Claude address", f'{w.val("CLAUDE_URL")} first, then the API', "claude")] if w.val("CLAUDE_URL") else []),
                  ("Children", w.v.get("AUDIENCE") or "not said", "claude"),
                  ("Monthly budget", f'${w.v.get("MONTHLY_BUDGET_USD", "1.00")}', "claude")]
     rows += [

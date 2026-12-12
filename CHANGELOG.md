@@ -5,10 +5,15 @@ What changed in each version of Curator. The release page on GitHub is made from
 
 ## 1.3.0
 
-A free service or a model of your own can now have Claude as its stand-in. Upgrading is optional; nothing
+Claude can be reached through a gateway of your own, and a free service or a model of your own can have
+Claude as its stand-in. Upgrading is optional; nothing
 needs to be done by hand.
 
 **Added**
+- **A Claude address of your own** (`CLAUDE_URL`, `CLAUDE_URL_KEY`, on the setup page under Claude). For a
+  gateway that speaks the Anthropic API: every Claude call, the logo check included, goes there first and to
+  the Anthropic API when it fails (after three failures in a row, straight to the API for the rest of the
+  run). Calls through either count against the monthly budget.
 - **Claude when the model doesn't answer** (`LLM_FALLBACK=claude`, a tick box under the model on the setup
   page). A title the model misses (it is down, busy, over its own limit, or its answer can't be read) goes to
   Claude through the Anthropic API instead of waiting for the next night. It needs an API key and stays within

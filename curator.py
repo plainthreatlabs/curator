@@ -62,7 +62,7 @@ ENV = {k: v.replace("﻿", "").strip() for k, v in os.environ.items()}  # tolera
 # Keys and passwords can come from files instead (Docker secrets): PLEX_TOKEN_FILE=/run/secrets/plex_token
 # reads PLEX_TOKEN from that file, and so on for each name here. The file wins over the plain variable.
 SECRETS = ("PLEX_TOKEN", "JELLYFIN_API_KEY", "EMBY_API_KEY", "RADARR_KEY", "SONARR_KEY", "ANTHROPIC_API_KEY",
-           "LLM_KEY", "TMDB_KEY", "TAUTULLI_KEY", "PAGE_PASSWORD", "SMTP_PASS")
+           "CLAUDE_URL_KEY", "LLM_KEY", "TMDB_KEY", "TAUTULLI_KEY", "PAGE_PASSWORD", "SMTP_PASS")
 
 
 def secret_files(env):
@@ -113,6 +113,12 @@ TMDB_KEY = ENV.get("TMDB_KEY", "")                     # optional: adds TMDb key
 TAUTULLI_URL = ENV.get("TAUTULLI_URL", "").rstrip("/")  # optional, with TAUTULLI_KEY: Most Watched
 TAUTULLI_KEY = ENV.get("TAUTULLI_KEY", "")
 MODEL = ENV.get("CLAUDE_MODEL", "claude-haiku-5-5")
+# CLAUDE_URL: an address of your own that speaks the Anthropic API (a gateway), tried first for every Claude call,
+# with CLAUDE_URL_KEY. When it fails (down, busy, refuses the request) the call goes to the Anthropic API with
+# ANTHROPIC_API_KEY, if one is set. Calls through either count against the monthly budget at Claude's price.
+CLAUDE_URL = ENV.get("CLAUDE_URL", "").rstrip("/")
+CLAUDE_URL_KEY = ENV.get("CLAUDE_URL_KEY", "")
+CLAUDE_URL_TIMEOUT = int(ENV.get("CLAUDE_URL_TIMEOUT", "300"))   # seconds for one answer there
 
 # ---- who decides (JUDGE)
 # claude: Claude, through the Anthropic API (needs ANTHROPIC_API_KEY; costs a little).
@@ -818,6 +824,42 @@ class Budget:
         save("usage.json", self.usage)
 
 
+def has_claude():
+    """Claude can be asked: through CLAUDE_URL, the Anthropic API, or both."""
+    return bool(CLAUDE_URL or ENV.get("ANTHROPIC_API_KEY"))
+
+
+class ClaudeClient:
+    """Claude's calls: to CLAUDE_URL first when it is set, to the Anthropic API when that fails or isn't set.
+    It has the one call Curator makes (messages.parse), so it stands in for anthropic.Anthropic. One per run:
+    after three failures in a row CLAUDE_URL is skipped for the rest of it, so an address that is off costs
+    no waiting."""
+    MISSES_MAX = 3
+
+    def __init__(self):
+        self.messages = self
+        self.gateway = anthropic.Anthropic(base_url=CLAUDE_URL, api_key=CLAUDE_URL_KEY or "none", max_retries=0,
+                                           timeout=CLAUDE_URL_TIMEOUT) if CLAUDE_URL else None
+        key = ENV.get("ANTHROPIC_API_KEY")
+        self.api = anthropic.Anthropic(api_key=key, max_retries=2) if key else None
+        self.misses = 0
+
+    def parse(self, **kw):
+        if self.gateway and self.misses < self.MISSES_MAX:
+            try:
+                resp = self.gateway.messages.parse(**kw)
+                self.misses = 0
+                return resp
+            except anthropic.APIError as e:
+                if not self.api:
+                    raise
+                self.misses += 1
+                why = f"HTTP {e.status_code}" if isinstance(e, anthropic.APIStatusError) else type(e).__name__
+                log(f"  the Claude address failed ({why}); asking the Anthropic API"
+                    + ("; it is skipped for the rest of this run" if self.misses == self.MISSES_MAX else ""))
+        return self.api.messages.parse(**kw)
+
+
 def ask_claude(client, budget, facts, prompt=SYSTEM_PROMPT):
     est_input = (len(prompt) + len(json.dumps(facts, ensure_ascii=False))) // 3 + 50  # generous
     if not budget.allow(est_input, FALLBACK):
@@ -1175,14 +1217,13 @@ def move_titles(group, wanted, arr_index, moves_log):
 
 def run_once():
     log(f"run start, mode={MODE}, moves={MOVES}, judge={JUDGE}, model={JUDGE_MODEL}")
-    if MODE == "live" and JUDGE == "claude" and not ENV.get("ANTHROPIC_API_KEY"):
-        raise RuntimeError("ANTHROPIC_API_KEY is not set")
+    if MODE == "live" and JUDGE == "claude" and not has_claude():
+        raise RuntimeError("ANTHROPIC_API_KEY is not set (nor CLAUDE_URL)")
     if MODE == "live" and JUDGE == "llm" and not (LLM_URL and LLM_MODEL):
         raise RuntimeError("JUDGE=llm needs LLM_URL and LLM_MODEL")
-    if MODE == "live" and FALLBACK and not ENV.get("ANTHROPIC_API_KEY"):
-        raise RuntimeError("LLM_FALLBACK=claude needs ANTHROPIC_API_KEY")
-    use_claude = MODE == "live" and (JUDGE == "claude" or FALLBACK)
-    client = anthropic.Anthropic(api_key=ENV["ANTHROPIC_API_KEY"], max_retries=2) if use_claude else None
+    if MODE == "live" and FALLBACK and not has_claude():
+        raise RuntimeError("LLM_FALLBACK=claude needs ANTHROPIC_API_KEY or CLAUDE_URL")
+    client = ClaudeClient() if MODE == "live" and (JUDGE == "claude" or FALLBACK) else None
     budget = Budget()
     arr_lists = {}   # Radarr/Sonarr lists the match check already read tonight
     if not ONLY:
@@ -1755,7 +1796,7 @@ def _logo_check():
     if MODE != "live":
         log("logo check: not run, Curator is in preview (it starts once Curator is live)")
         return
-    check_logos(anthropic.Anthropic(api_key=ENV["ANTHROPIC_API_KEY"], max_retries=2), Budget())
+    check_logos(ClaudeClient(), Budget())
 
 
 def tool_jobs():
@@ -1766,7 +1807,7 @@ def tool_jobs():
     if MATCH_FIX != "off":
         jobs["matches"] = ("Match check", "Check matches", "Compares matches with Radarr and Sonarr, and " + (
             "fixes the wrong ones." if MATCH_FIX == "live" else "in preview only lists them."), fix_matches)
-    if JUDGE == "claude" and LOGO_CHECK != "off" and ENV.get("ANTHROPIC_API_KEY") and MODE == "live":
+    if JUDGE == "claude" and LOGO_CHECK != "off" and has_claude() and MODE == "live":
         jobs["logos"] = ("Logo check", "Check logos", f"The logo check only ({LOGO_CHECK}).", _logo_check)
     if IS_PLEX:
         jobs["sweep"] = ("Leak check", "Sweep for leaks", "Checks for kids titles in the main library.",
@@ -1829,11 +1870,11 @@ def set_live(choice):
     if not picked or not SAVED:
         return "That choice isn't available on this Curator."
     _, _, mode, moves = picked
-    if mode == "live" and JUDGE == "claude" and not ENV.get("ANTHROPIC_API_KEY"):
+    if mode == "live" and JUDGE == "claude" and not has_claude():
         return "Claude decides here, and it has no API key yet. Add the key in Settings first, or pick another judge there."
     if mode == "live" and JUDGE == "llm" and not (LLM_URL and LLM_MODEL):
         return "A model decides here, and its address or name is missing. Fill them in in Settings first."
-    if mode == "live" and FALLBACK and not ENV.get("ANTHROPIC_API_KEY"):
+    if mode == "live" and FALLBACK and not has_claude():
         return "Claude stands in when the model doesn't answer, and it has no API key yet. Add the key in Settings first."
     if not _run_lock.acquire(timeout=5):
         return "Curator is busy with a run. Try again when it has finished."
@@ -2223,8 +2264,10 @@ def main():
         log(f"who decides: the rules, no model (kids ratings {', '.join(sorted(RULES_KIDS_RATINGS))}; kids genres "
             f"{', '.join(sorted(RULES_KIDS_GENRES))}; in between: {RULES_MIDDLE})")
     else:
-        log("who decides: " + ("Claude" if JUDGE == "claude" else f"the model {LLM_MODEL or '(LLM_MODEL not set)'} at {LLM_URL or '(LLM_URL not set)'}"
-                                + (", Claude when it doesn't answer" if FALLBACK else "")))
+        via = f" (at {CLAUDE_URL} first" + (", the Anthropic API when it fails)" if ENV.get("ANTHROPIC_API_KEY") else ")") \
+            if CLAUDE_URL else ""
+        log("who decides: " + ("Claude" + via if JUDGE == "claude" else f"the model {LLM_MODEL or '(LLM_MODEL not set)'} at {LLM_URL or '(LLM_URL not set)'}"
+                                + (", Claude when it doesn't answer" + via if FALLBACK else "")))
         log("family rules: " + (f"from {POLICY_FILE}" if POLICY else f"built-in default (no {POLICY_FILE})"))
     if JUDGE != "claude" and LOGO_CHECK != "off":
         log("the logo check needs Claude and is skipped")

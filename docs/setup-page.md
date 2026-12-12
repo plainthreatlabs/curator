@@ -71,7 +71,9 @@ it is, and change your mind later in Settings. The page shows only the part that
   and give the address and model name of Ollama, LM Studio or a similar service. Tick **If the model doesn't
   answer, ask Claude instead** to have Claude take the titles the model misses (down, busy, over its limit);
   the page then asks for an Anthropic API key and a monthly budget, as for Claude.
-- **Claude**: an Anthropic API key (you can add it later) and a monthly budget.
+- **Claude**: an Anthropic API key (you can add it later) and a monthly budget. If you run a gateway that
+  speaks the Anthropic API, give its address (and key) under **Claude address**: Curator asks it first and
+  the API when it fails.
 
 With a model or Claude, the page also asks how old the children are.
 

@@ -22,7 +22,7 @@ import time
 DATA = tempfile.mkdtemp(prefix="curator-demo-")
 SETUP_DATA = tempfile.mkdtemp(prefix="curator-demo-setup-")
 for name in list(os.environ):        # the demo never uses real settings, whatever the container was given
-    if name.split("_")[0] in ("PLEX", "JELLYFIN", "EMBY", "RADARR", "SONARR", "TAUTULLI", "TMDB", "ANTHROPIC",
+    if name.split("_")[0] in ("PLEX", "JELLYFIN", "EMBY", "RADARR", "SONARR", "TAUTULLI", "TMDB", "ANTHROPIC", "CLAUDE",
                               "LLM", "SMTP", "MEDIA", "MOVIES", "TV", "KIDS", "PAGE", "MODE", "MOVES", "POLICY",
                               "UPDATE"):
         del os.environ[name]

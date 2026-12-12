@@ -150,7 +150,7 @@ class Steps(unittest.TestCase):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
         self.w = fr.Wizard(self.dir.name, "claude-haiku-5-5")
-        names = ("check_server", "check_arr", "check_claude", "check_tmdb", "check_tautulli", "check_llm")
+        names = ("check_server", "check_arr", "check_claude", "check_tmdb", "check_tautulli", "check_llm", "check_gateway")
         real = [getattr(fr, n) for n in names]
         self.addCleanup(lambda: [setattr(fr, n, r) for n, r in zip(names, real)])
         fr.check_tmdb = lambda key: self.asked.append(("tmdb", key))
@@ -160,6 +160,7 @@ class Steps(unittest.TestCase):
         fr.check_arr = lambda label, url, key: {"Radarr": ["/movies", "/movies-kids"], "Sonarr": ["/tv", "/tv/_Kids"]}[label]
         fr.check_claude = lambda key, model: self.asked.append((key, model))
         fr.check_llm = lambda url, model, key="": self.asked.append(("llm", url, model, key))
+        fr.check_gateway = lambda url, key: self.asked.append(("gateway", url, key))
 
     def server(self, kind="jellyfin"):
         return self.w.server({"kind": kind, "url": f"{kind}.example.com:8096", "key": "k1"})
@@ -323,6 +324,27 @@ class Steps(unittest.TestCase):
         page = fr.render(self.w, "claude")
         for part in ('name="judge"', 'value="rules" selected', 'name="llm_url"', 'name="middle"'):
             self.assertIn(part, page)
+
+    def test_a_claude_address(self):
+        self.server()
+        self.w.claude({"claude_url": " gw.example.com:8000/ ", "claude_url_key": " gk "})
+        self.assertEqual(self.asked[-1], ("gateway", "http://gw.example.com:8000", "gk"))    # tested before it is saved
+        self.assertEqual((self.w.v["CLAUDE_URL"], self.w.v["CLAUDE_URL_KEY"]), ("http://gw.example.com:8000", "gk"))
+        self.assertIn("http://gw.example.com:8000 first, then the API", fr.render(self.w, "review"))
+        page = fr.render(self.w, "claude")
+        self.assertIn('value="http://gw.example.com:8000"', page)
+        self.assertNotIn('value="gk"', page)                              # a key is never shown
+        self.w.claude({"claude_url": "http://gw.example.com:8000"})          # the saved key, for the same address
+        self.assertEqual(self.asked[-1], ("gateway", "http://gw.example.com:8000", "gk"))
+        self.w.claude({"claude_url": "http://other.example.com:8000"})       # never sent to another address
+        self.assertEqual(self.asked[-1], ("gateway", "http://other.example.com:8000", ""))
+        with self.assertRaises(fr.Problem):
+            self.w.claude({"claude_url": "ftp://x"})
+        self.w.claude({"claude_url": ""})                                     # emptied: the API only
+        self.assertEqual((self.w.v["CLAUDE_URL"], self.w.v["CLAUDE_URL_KEY"]), ("", ""))
+        own = {"judge": "llm", "llm_url": "ollama.example.com:11434/v1", "llm_model": "llama3.2:3b", "llm_fallback": "1"}
+        self.w.claude({**own, "claude_url": "http://gw.example.com:8000"})   # an address alone lets Claude stand in
+        self.assertEqual(self.w.v["LLM_FALLBACK"], "claude")
 
     def test_claude_can_stand_in_for_the_model(self):
         self.server()
