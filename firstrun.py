@@ -53,32 +53,42 @@ LIBS = (("MOVIES_LIBRARY", "Movies (everything)"), ("KIDS_MOVIES_LIBRARY", "Kids
         ("TV_LIBRARY", "TV shows (everything)"), ("KIDS_TV_LIBRARY", "Kids TV"))
 ARRS = (("radarr", "Radarr", "MOVIES", "movies", 7878), ("sonarr", "Sonarr", "TV", "TV shows", 8989))
 # The advanced step. Checks that change things on the server: (setting, label, hint).
-CHECKS = (("MATCH_FIX", "Wrong matches", "Compares each title's match with Radarr and Sonarr and fixes the ones that differ."),
-          ("LOGO_CHECK", "Wrong title logos", "Replaces a title logo that is in another language or belongs to another title."))
+# Each check and limit ends with what it needs to do anything (see works): the pages show and save it only there.
+CHECKS = (("MATCH_FIX", "Wrong matches", "Compares each title's match with Radarr and Sonarr and fixes the ones that differ.", "arr"),
+          ("LOGO_CHECK", "Wrong title logos", "Replaces a title logo that is in another language or belongs to another title.", "claude"))
 CHECK_MODES = (("preview", "Preview: list them in the log, change nothing"), ("live", "Live: fix them"), ("off", "Off"))
+# Limits: (setting, label, hint, Curator's default, lowest, highest, what it needs)
+LIMITS = (
+    ("MAX_CALLS_PER_RUN", "Titles sent to Claude per night, at most", "The rest wait for the next night.", 600, 1, 100000, "model"),
+    ("MAX_MOVES_PER_RUN", "Moves per night, at most", "A night that wants more moves stops and tells you.", 20, 0, 10000, "arr"),
+    ("MAX_MATCH_FIXES_PER_RUN", "Match fixes per night, at most", "", 10, 0, 10000, "arr"),
+    ("MAX_LOGO_FIXES_PER_RUN", "Logo fixes per night, at most", "", 20, 0, 10000, "claude"),
+    ("SWEEP_MINUTES", "Minutes between leak sweeps", "The sweep hides kids titles that show up in the main library "
+     "between nightly runs. 0 turns it off.", 30, 0, 1440, "plex"),
+    ("WATCH_DAYS", "Days of watch history for Most Watched", "Needs Tautulli.", 90, 1, 3650, "plex"),
+)
+
+
+def works(w, needs):
+    """Whether a setting that needs `needs` does anything in this setup, so the page shows and saves it:
+    None (always), "plex", "model" (Claude or another model, not the Simple rules), "claude", or "arr" (Radarr or
+    Sonarr set up). test_firstrun tries every server and choice, so a setting shown where it does nothing fails."""
+    judge = w.val("JUDGE", "claude")
+    return {None: True, "plex": w.kind == "plex", "model": judge in ("claude", "llm"), "claude": judge == "claude",
+            "arr": any(w.val(f"{name.upper()}_URL") for name, *_ in ARRS)}[needs]
 
 
 def has_model(w):
-    """Who writes parent tips and reads TMDb keywords: "Claude", "Your model", or "" for the Simple rules, which
-    do neither. The page leaves out what would do nothing."""
-    return {"claude": "Claude", "llm": "Your model"}.get(w.val("JUDGE", "claude"), "")
+    """Who writes parent tips and reads TMDb keywords: "Claude", "Your model", or "" for the Simple rules."""
+    return {"claude": "Claude", "llm": "Your model"}.get(w.val("JUDGE", "claude"), "") if works(w, "model") else ""
 
 
 def checks(w):
-    """The checks this setup can run. The logo check needs Claude, so it is neither shown nor saved without it."""
-    return [c for c in CHECKS if c[0] != "LOGO_CHECK" or w.val("JUDGE", "claude") == "claude"]
+    return [c for c in CHECKS if works(w, c[3])]
 
 
-# Limits: (setting, label, hint, Curator's default, lowest, highest, Plex only)
-LIMITS = (
-    ("MAX_CALLS_PER_RUN", "Titles sent to Claude per night, at most", "The rest wait for the next night.", 600, 1, 100000, False),
-    ("MAX_MOVES_PER_RUN", "Moves per night, at most", "A night that wants more moves stops and tells you.", 20, 0, 10000, False),
-    ("MAX_MATCH_FIXES_PER_RUN", "Match fixes per night, at most", "", 10, 0, 10000, False),
-    ("MAX_LOGO_FIXES_PER_RUN", "Logo fixes per night, at most", "", 20, 0, 10000, False),
-    ("SWEEP_MINUTES", "Minutes between leak sweeps", "The sweep hides kids titles that show up in the main library "
-     "between nightly runs. 0 turns it off.", 30, 0, 1440, True),
-    ("WATCH_DAYS", "Days of watch history for Most Watched", "Needs Tautulli.", 90, 1, 3650, True),
-)
+def limits(w):
+    return [lim for lim in LIMITS if works(w, lim[6])]
 AGE_MODES = (("preview", "Preview: list them, change nothing"), ("live", "Live: label the titles"))
 SKIPS = ("arr", "options", "advanced")      # the steps with a Skip button: nothing on them has to be answered
 SKIP = '<button name="skip" value="1" formnovalidate>Skip this step</button>'
@@ -632,8 +642,10 @@ class Wizard:
             groups = age_groups(form.get("age_groups", ""))
         except ValueError as e:
             raise Problem(str(e)) from None
-        tmdb = form.get("tmdb", "").strip() or ("" if form.get("tmdb_off") else self.v.get("TMDB_KEY", ""))
-        if form.get("tmdb", "").strip():
+        tmdb = self.v.get("TMDB_KEY", "")
+        if has_model(self):             # the field is shown only then; a value sent anyway changes nothing
+            tmdb = form.get("tmdb", "").strip() or ("" if form.get("tmdb_off") else tmdb)
+        if has_model(self) and form.get("tmdb", "").strip():
             check_tmdb(tmdb)
         url = key = ""
         if self.kind == "plex" and form.get("tautulli_url", "").strip():
@@ -655,14 +667,11 @@ class Wizard:
 
     def advanced(self, form):
         chosen = {}
-        plex = self.kind == "plex"
-        for key, label, _ in checks(self):
+        for key, label, _, _ in checks(self):
             if form.get(key) not in dict(CHECK_MODES):
                 raise Problem(f"Choose what to do about {label.lower()}.")
             chosen[key] = form[key]
-        for key, label, _, default, low, high, plex_only in LIMITS:
-            if plex_only and not plex:
-                continue
+        for key, label, _, default, low, high, _ in limits(self):
             text = form.get(key, "").strip() or str(default)
             if not text.isdigit() or not low <= int(text) <= high:
                 raise Problem(f"&ldquo;{esc(label)}&rdquo; is a whole number from {low} to {high}.")
@@ -684,7 +693,8 @@ class Wizard:
         if step == "advanced":
             # Saved as shown, not left out: unset, Curator's own start for the two checks on Plex is live, and
             # the page promises preview.
-            shown = [(k, "preview") for k, _, _ in checks(self)] + [(lim[0], str(lim[3])) for lim in LIMITS] + [("REPORT_WEEKDAY", "6")]
+            shown = ([(c[0], "preview") for c in checks(self)] + [(lim[0], str(lim[3])) for lim in limits(self)]
+                     + [("REPORT_WEEKDAY", "6")])
             return self.advanced({k: self.val(k, default) for k, default in shown})
         self.done.add(step)
         return "advanced" if step == "options" else "folders" if self.roots and "folders" not in self.done else "claude"
@@ -979,18 +989,19 @@ def render(w, step, error="", form=None):
                               "password", keep=w.v.get("TAUTULLI_KEY")))
         return form_page(w, step, inner, "Test and continue", error)
     if step == "advanced":
-        plex = w.kind == "plex"
         inner = ('<div class="hint lead">These work as they are. Press Continue to keep them.</div>')
         inner += "".join(pick(label, key, CHECK_MODES, form.get(key, w.val(key, "preview")), hint + guide(key))
-                         for key, label, hint in checks(w))
+                         for key, label, hint, _ in checks(w))
         if w.val("AGE_GROUPS"):
             inner += pick("Age group labels", "AGE_LABELS", AGE_MODES, form.get("AGE_LABELS", w.val("AGE_LABELS", "preview")),
                           "Preview shows the list on Curator's Age groups page without labelling anything."
                           + guide("AGE_LABELS"))
-        inner += '<h3 class="g">Limits</h3>'
-        inner += "".join(field(label, key, form.get(key, w.val(key, str(default))),
+        who = "your model" if w.val("JUDGE", "claude") == "llm" else "Claude"
+        if limits(w):
+            inner += '<h3 class="g">Limits</h3>'
+        inner += "".join(field(label.replace("Claude", who), key, form.get(key, w.val(key, str(default))),
                                hint + (guide(key) if key in GUIDES else ""))
-                         for key, label, hint, default, _, _, plex_only in LIMITS if plex or not plex_only)
+                         for key, label, hint, default, _, _, _ in limits(w))
         inner += pick("Weekly email on", "REPORT_WEEKDAY", [(str(i), d) for i, d in enumerate(DAYS)],
                       form.get("REPORT_WEEKDAY", w.val("REPORT_WEEKDAY", "6")),
                       "Only sent when the email settings are set; they are not on this page."
@@ -1032,10 +1043,12 @@ def render(w, step, error="", form=None):
     if w.kind == "plex":
         rows += [("Tautulli", w.v.get("TAUTULLI_URL") or "not set up (no Most Watched)", "options")]
     modes = {"preview": "preview", "live": "live", "off": "off"}
-    shown = [key for key, _, _ in checks(w)]
+    shown = [c[0] for c in checks(w)]
     names = {"MATCH_FIX": "Match check", "LOGO_CHECK": "logo check"}
-    rows += [(", ".join(names[k] for k in shown), ", ".join(modes.get(w.val(k, "preview"), "preview") for k in shown),
-              "advanced")]
+    if shown:
+        title = ", ".join(names[k] for k in shown)
+        rows += [(title[0].upper() + title[1:], ", ".join(modes.get(w.val(k, "preview"), "preview") for k in shown),
+                  "advanced")]
     if w.settings:
         note = ("Saving restarts Curator with these settings. It takes a few seconds, and a nightly run in progress "
                 "has to finish first.")

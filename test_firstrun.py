@@ -3,8 +3,10 @@
     python -B -m unittest -v test_firstrun
 """
 
+import itertools
 import json
 import os
+import re
 import ssl
 import stat
 import tempfile
@@ -208,9 +210,10 @@ class Steps(unittest.TestCase):
         self.assertEqual(self.w.skip("options"), "advanced")
         self.assertNotIn("TZ", self.w.v)                                      # left to Curator's own start
         self.assertEqual(self.w.skip("advanced"), "review")
-        # the two checks are saved on preview, as Curator starts them when they are left out
-        self.assertEqual([self.w.v[k] for k in ("MATCH_FIX", "LOGO_CHECK", "MAX_MOVES_PER_RUN", "REPORT_WEEKDAY")],
-                         ["preview", "preview", "20", "6"])
+        # what is shown is saved as shown: the logo check on preview, as Curator starts it when left out. Without
+        # Radarr or Sonarr the match check and the moves do nothing, so they are neither shown nor saved.
+        self.assertEqual([self.w.v[k] for k in ("LOGO_CHECK", "REPORT_WEEKDAY")], ["preview", "6"])
+        self.assertFalse({"MATCH_FIX", "MAX_MOVES_PER_RUN", "MAX_MATCH_FIXES_PER_RUN"} & set(self.w.v))
         self.assertLessEqual(set(fr.SKIPS), self.w.done)
         for step in (s for s in fr.STEPS if s != "folders"):                  # no Radarr or Sonarr: no folders step
             self.assertEqual('name="skip"' in fr.render(self.w, step), step in fr.SKIPS, step)
@@ -228,7 +231,7 @@ class Steps(unittest.TestCase):
         self.assertTrue(fr.pk.password_ok("long enough", self.w.v["PAGE_PASSWORD_HASH"]))
         self.assertNotIn("PAGE_PASSWORD", self.w.v)                         # only its hash is kept
         # a setting from the environment that the page wouldn't take isn't saved by a skip either
-        w = fr.Wizard(self.dir.name, "m", {"MATCH_FIX": "sometimes"})
+        w = fr.Wizard(self.dir.name, "m", {"MATCH_FIX": "sometimes", "RADARR_URL": "http://radarr.example.com:7878"})
         w.kind = "plex"
         with self.assertRaises(fr.Problem):
             w.skip("advanced")
@@ -481,43 +484,67 @@ class Steps(unittest.TestCase):
         self.assertNotIn("Tautulli", fr.render(self.w, "options"))
         self.assertNotIn("WATCH_DAYS", fr.render(self.w, "advanced"))
 
-    def test_only_what_who_decides_can_do_is_shown(self):
-        """Parent tips and TMDb keywords need a model, the logo check needs Claude: without them the page
-        neither shows nor saves them, and the review lists only what is shown."""
+    # Every field the Options and Advanced steps can show: (its step, what it needs to do anything). None is
+    # everywhere; the rest as in fr.works. Said here apart from the code, so a new field fails
+    # test_every_field_only_where_it_works until someone states where it works (README: "Which server does what",
+    # "Who decides"), and a setup is never offered a setting that does nothing there.
+    WHERE = {"password": ("options", None), "password2": ("options", None), "password_off": ("options", None),
+             "tz": ("options", None), "run_at": ("options", None), "age_groups": ("options", None),
+             "notes": ("options", "model"), "tmdb": ("options", "model"), "tmdb_off": ("options", "model"),
+             "tautulli_url": ("options", "plex"), "tautulli_key": ("options", "plex"),
+             "MATCH_FIX": ("advanced", "arr"), "LOGO_CHECK": ("advanced", "claude"), "AGE_LABELS": ("advanced", None),
+             "MAX_CALLS_PER_RUN": ("advanced", "model"), "MAX_MOVES_PER_RUN": ("advanced", "arr"),
+             "MAX_MATCH_FIXES_PER_RUN": ("advanced", "arr"), "MAX_LOGO_FIXES_PER_RUN": ("advanced", "claude"),
+             "SWEEP_MINUTES": ("advanced", "plex"), "WATCH_DAYS": ("advanced", "plex"),
+             "REPORT_WEEKDAY": ("advanced", None)}
+    # The review's line for a setting that only works somewhere: (text on the review, what it needs).
+    REVIEW = (("parent tips", "model"), ("tmdb key", "model"), ("tautulli", "plex"), ("logo check", "claude"),
+              ("match check", "arr"))
+
+    def test_every_field_only_where_it_works(self):
+        """Every server, every choice of who decides, with and without Radarr/Sonarr: the Options and Advanced
+        steps show exactly the fields that do something there, a field sent anyway is not saved, and the review
+        lists only what works."""
+        for kind, judge, arr in itertools.product(fr.KINDS, ("rules", "llm", "claude"), (False, True)):
+            with self.subTest(kind=kind, judge=judge, arr=arr):
+                w = fr.Wizard(self.dir.name, "m")
+                w.kind = kind
+                w.v = {"JUDGE": judge, "AGE_GROUPS": "4,7", "TMDB_KEY": "t", "PAGE_PASSWORD_HASH": "h",
+                       **({"RADARR_URL": "http://radarr.example.com:7878"} if arr else {})}
+                ok = {None: True, "plex": kind == "plex", "model": judge != "rules", "claude": judge == "claude", "arr": arr}
+                for step in ("options", "advanced"):
+                    shown = set(re.findall(r'<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"', fr.render(w, step)))
+                    self.assertEqual(shown - set(self.WHERE), set(), f"{step}: add these to WHERE, saying where they work")
+                    self.assertEqual(shown, {f for f, (s, n) in self.WHERE.items() if s == step and ok[n]}, step)
+                w.options({"notes": "1", "tmdb": "new", "tautulli_url": "http://tautulli.example.com:8181",
+                           "tautulli_key": "tk"})
+                self.assertEqual(w.v["PARENT_NOTES"], "1" if ok["model"] else "0")
+                self.assertEqual(w.v["TMDB_KEY"], "new" if ok["model"] else "t")       # kept, not replaced unseen
+                self.assertEqual(bool(w.v["TAUTULLI_URL"]), ok["plex"])
+                w.advanced({f: "preview" if f in ("MATCH_FIX", "LOGO_CHECK", "AGE_LABELS") else "0" if f == "REPORT_WEEKDAY"
+                            else "3" for f, (s, _) in self.WHERE.items() if s == "advanced"})
+                for f, (s, n) in self.WHERE.items():
+                    if s == "advanced" and f != "AGE_LABELS":
+                        self.assertEqual(f in w.v, ok[n], f)
+                review = fr.render(w, "review").lower()
+                for text, n in self.REVIEW:
+                    self.assertEqual(text in review, ok[n], text)
+
+    def test_wording_follows_who_decides(self):
         self.server("jellyfin")
-        self.w.v["JUDGE"] = "rules"
-        page = fr.render(self.w, "options")
-        for gone in ('name="notes"', 'name="tmdb"', "Extras"):
-            self.assertNotIn(gone, page)
-        self.w.options({"notes": "1"})
-        self.assertEqual(self.w.v["PARENT_NOTES"], "0")
-        page = fr.render(self.w, "advanced")
-        self.assertIn('name="MATCH_FIX"', page)
-        self.assertNotIn('name="LOGO_CHECK"', page)
-        self.assertEqual(self.w.advanced({"MATCH_FIX": "live"}), "review")
-        self.assertNotIn("LOGO_CHECK", self.w.v)
-        self.w.skip("advanced")
-        self.assertNotIn("LOGO_CHECK", self.w.v)
-        review = fr.render(self.w, "review")
-        self.assertIn("Match check", review)
-        for gone in ("logo check", "Parent tips", "TMDb key"):
-            self.assertNotIn(gone, review)
-
         self.w.v["JUDGE"] = "llm"
-        page = fr.render(self.w, "options")
-        self.assertIn("Your model writes a short tip", page)
-        self.assertIn("keywords to what your model is told", page)
-        self.w.options({"notes": "1"})
-        self.assertEqual(self.w.v["PARENT_NOTES"], "1")
-        self.assertNotIn('name="LOGO_CHECK"', fr.render(self.w, "advanced"))
-        self.assertIn("Parent tips", fr.render(self.w, "review"))
-
-        self.w.v["JUDGE"] = "claude"
-        self.assertIn('name="LOGO_CHECK"', fr.render(self.w, "advanced"))
-        self.assertIn("Match check, logo check", fr.render(self.w, "review"))
+        options, advanced = fr.render(self.w, "options"), fr.render(self.w, "advanced")
+        self.assertIn("Your model writes a short tip", options)
+        self.assertIn("keywords to what your model is told", options)
+        self.assertIn("Titles sent to your model per night", advanced)
+        self.w.v["JUDGE"] = "rules"
+        self.w.skip("advanced")                                   # Skip saves what is shown, and only that
+        self.assertFalse({"LOGO_CHECK", "MATCH_FIX", "MAX_CALLS_PER_RUN"} & set(self.w.v))
+        self.assertNotIn("Extras", fr.render(self.w, "options"))  # nothing under it on Jellyfin with Simple
 
     def test_advanced_step(self):
         self.server("plex")
+        self.w.v["RADARR_URL"] = "http://radarr.example.com:7878"     # the match check needs Radarr or Sonarr
         good = {"MATCH_FIX": "preview", "LOGO_CHECK": "off"}
         for bad in ({}, {**good, "MAX_MOVES_PER_RUN": "many"}, {**good, "MAX_CALLS_PER_RUN": "0"},
                     {**good, "REPORT_WEEKDAY": "7"}, {**good, "SWEEP_MINUTES": "-5"}):
@@ -529,7 +556,8 @@ class Steps(unittest.TestCase):
                          ["preview", "off", "7", "600", "30", "0"])
         # the checks start on preview unless the environment says otherwise
 
-        w = fr.Wizard(self.dir.name, "m", {"LOGO_CHECK": "live", "MAX_MOVES_PER_RUN": "5"})
+        w = fr.Wizard(self.dir.name, "m", {"LOGO_CHECK": "live", "MAX_MOVES_PER_RUN": "5",
+                                        "RADARR_URL": "http://radarr.example.com:7878"})
         w.kind = "plex"
         page = fr.render(w, "advanced")
         self.assertIn('<option value="preview" selected>', page.split('name="MATCH_FIX"')[1].split("</select>")[0])

@@ -95,17 +95,17 @@ for their age. Leave it empty for one kids library without groups. [Age groups](
 ## 7. Advanced
 
 The values already there suit most libraries; press **Continue** or **Skip this step** to keep them. What
-is on this step:
+is on this step. A setting that would do nothing in your setup isn't shown:
 
-- **Wrong matches** and **Wrong title logos** (the logo check is shown only with Claude, which it needs): each
-  is Preview, Live or Off. Preview lists what Curator
-  would fix in its log and fixes nothing. Leave both on Preview for now;
-  [Going live](going-live.md) says when to change them.
+- **Wrong matches** and **Wrong title logos**: each is Preview, Live or Off. Preview lists what Curator would
+  fix in its log and fixes nothing. Leave both on Preview for now; [Going live](going-live.md) says when to
+  change them. The match check is shown only with Radarr or Sonarr, and the logo check only with Claude.
 - **Age group labels**: only shown if you entered age groups on the Options step. It starts on Preview, which lists
   the groups on Curator's Age groups page and labels nothing.
-- **Limits**: the most titles Curator sends to Claude, moves, re-matches and gives a new logo in one night.
-  Anything over a limit waits for the next night. On Plex this step also has the minutes between leak
-  sweeps and the days of watch history for Most Watched.
+- **Limits**: the most titles Curator sends to Claude (or your model), moves, re-matches and gives a new logo
+  in one night. Anything over a limit waits for the next night. Each is shown only where it applies: moves and
+  re-matches with Radarr or Sonarr, new logos with Claude. On Plex this step also has the minutes between
+  leak sweeps and the days of watch history for Most Watched.
 - **Weekly email on**: the day of the weekly email. The email itself is set up separately; see
   [The weekly email](features.md#the-weekly-email).
 
