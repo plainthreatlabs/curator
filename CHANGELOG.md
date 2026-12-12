@@ -3,6 +3,18 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.3.0
+
+A free service or a model of your own can now have Claude as its stand-in. Upgrading is optional; nothing
+needs to be done by hand.
+
+**Added**
+- **Claude when the model doesn't answer** (`LLM_FALLBACK=claude`, a tick box under the model on the setup
+  page). A title the model misses (it is down, busy, over its own limit, or its answer can't be read) goes to
+  Claude through the Anthropic API instead of waiting for the next night. It needs an API key and stays within
+  the monthly budget; once that is spent, the model carries on alone. After three misses in a row Claude answers
+  for the rest of the run, so a model that is off costs no waiting. Each decision records which one made it.
+
 ## 1.2.0
 
 Curator now tells you when a new version is out. Upgrading is optional; nothing needs to be done by hand.

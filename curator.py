@@ -54,7 +54,7 @@ import updates         # the daily update check and the Updates page
 from mediaserver import http_json
 from pagekit import esc
 
-VERSION = "1.2.0"      # the release this is; the release workflow refuses a tag that doesn't match it
+VERSION = "1.3.0"      # the release this is; the release workflow refuses a tag that doesn't match it
 
 # ---------------------------------------------------------------- settings
 
