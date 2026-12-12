@@ -13,7 +13,8 @@ those tags.
 Today [age groups](docs/age-groups.md) only count a tag named `age-<number>` as your own choice. Tags with
 other names are left alone, so before going live you would rename yours to `age-4`, `age-7` and so on.
 
-The plan is a setting that names your tags and the group each one means:
+The plan is a setting that names your tags and the group each one means. You set it on the setup or
+Settings page, next to Age groups (or in `.env`):
 
 ```sh
 AGE_TAGS=little-ones=4,big-kids=7
