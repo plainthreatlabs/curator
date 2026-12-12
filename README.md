@@ -282,7 +282,7 @@ page in the same way. You don't need a key or a model to start: the setup page s
 
 | `JUDGE` | On the setup page | Cost | What you get |
 |---|---|---|---|
-| `rules` | Simple | Free, no account, no model | The rating and genres decide, by the ratings and genres you tick. No parent tips, no logo check, and your `policy.txt` isn't used |
+| `rules` | Simple | Free, no account, no model | The rating and genres decide, by the ratings and genres you tick. No parent tips, no logo check, no TMDb keywords, and your `policy.txt` isn't used |
 | `llm` | A free AI service, or a model on your own machine | Free on a service's free tier or with a model of your own | The same question put to another model through an OpenAI-compatible address. Your rules and parent tips work; the logo check doesn't. Small models make more mistakes |
 | `claude` | Claude | An Anthropic API key; well under a dollar for a few thousand titles | The best judgement, your rules in plain language, parent tips, the logo check |
 
@@ -376,7 +376,7 @@ are refused, which keeps a web page elsewhere from reaching Curator through your
 | `MAX_MOVES_PER_RUN` | `20` | moves per night, at most; the rest wait for the next night |
 | `MAX_MATCH_FIXES_PER_RUN` | `10` | match fixes per night, at most |
 | `MAX_LOGO_FIXES_PER_RUN` | `20` | logo replacements per night, at most |
-| `TMDB_KEY` | none | adds TMDb keywords to the facts |
+| `TMDB_KEY` | none | adds TMDb keywords to the facts (not used by the Simple rules) |
 | `TAUTULLI_URL`, `TAUTULLI_KEY` | none | Most Watched collections (Plex only) |
 | `WATCH_DAYS` | `90` | history window for Most Watched |
 | `AUTO_NOT_KIDS_RATINGS` | `PG-13,TV-14,R,NC-17,TV-MA,NR-17` | never kids, Claude isn't asked |

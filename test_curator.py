@@ -114,6 +114,20 @@ class Server(unittest.TestCase):
                          {"title": "Balloon Day", "year": 2014, "type": "movie", "rating": "unrated", "genres": ["Animation"],
                           "studio": None, "synopsis": "A trip by balloon.", "keywords": []})
 
+    def test_simple_rules_fetch_no_keywords(self):
+        """The Simple rules read only the rating and genres, so a saved TMDb key costs no calls there."""
+        t = {"id": "1", "key": "k", "title": "Balloon Day", "year": 2014, "rating": "G", "genres": ["Animation"],
+             "studio": None, "summary": "", "labels": [], "ids": {"tmdb": "7"}}
+        asked, was = [], (curator.JUDGE, curator.tmdb_keywords)
+        self.addCleanup(lambda: (setattr(curator, "JUDGE", was[0]), setattr(curator, "tmdb_keywords", was[1])))
+        curator.tmdb_keywords = lambda kind, tmdb_id: asked.append(tmdb_id) or ["balloon"]
+        curator.JUDGE = "rules"
+        self.assertEqual(curator.facts_for(t, "movie", {})["keywords"], [])
+        self.assertEqual(asked, [])
+        curator.JUDGE = "llm"
+        self.assertEqual(curator.facts_for(t, "movie", {})["keywords"], ["balloon"])
+        self.assertEqual(asked, ["7"])
+
 
 class Folders(unittest.TestCase):
     def tearDown(self):

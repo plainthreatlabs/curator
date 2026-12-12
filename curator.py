@@ -732,7 +732,7 @@ def facts_for(t, kind, keyword_cache):
     """The public facts sent to Claude, and nothing else."""
     tmdb_id = t["ids"].get("tmdb")
     ck = f"{kind}/{tmdb_id}"
-    if tmdb_id and ck not in keyword_cache:
+    if tmdb_id and ck not in keyword_cache and JUDGE != "rules":     # the Simple rules read no keywords
         keyword_cache[ck] = tmdb_keywords(kind, tmdb_id)
     return {
         "title": t["title"],

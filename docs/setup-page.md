@@ -83,8 +83,8 @@ Your time zone, when the nightly run happens, and a password for Curator's page.
 else on your network could open the page: at least 10 characters, typed twice. Without one, the page asks
 for a code from Curator's log instead. The other boxes are optional:
 
-- **Write parent tips into the summaries**: see [Parent tips](features.md#parent-tips).
-- **TMDb API key**: adds keywords to what Claude is told about a title.
+- **Write parent tips into the summaries** (not shown with Simple, which writes no tips): see [Parent tips](features.md#parent-tips).
+- **TMDb API key** (not shown with Simple): adds keywords to what Claude or your model is told about a title.
 - **Tautulli address and API key** (Plex only): for the
   [Most Watched collections](features.md#most-watched-collections).
 
@@ -97,7 +97,8 @@ for their age. Leave it empty for one kids library without groups. [Age groups](
 The values already there suit most libraries; press **Continue** or **Skip this step** to keep them. What
 is on this step:
 
-- **Wrong matches** and **Wrong title logos**: each is Preview, Live or Off. Preview lists what Curator
+- **Wrong matches** and **Wrong title logos** (the logo check is shown only with Claude, which it needs): each
+  is Preview, Live or Off. Preview lists what Curator
   would fix in its log and fixes nothing. Leave both on Preview for now;
   [Going live](going-live.md) says when to change them.
 - **Age group labels**: only shown if you entered age groups on the Options step. It starts on Preview, which lists

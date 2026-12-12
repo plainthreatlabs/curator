@@ -56,6 +56,19 @@ ARRS = (("radarr", "Radarr", "MOVIES", "movies", 7878), ("sonarr", "Sonarr", "TV
 CHECKS = (("MATCH_FIX", "Wrong matches", "Compares each title's match with Radarr and Sonarr and fixes the ones that differ."),
           ("LOGO_CHECK", "Wrong title logos", "Replaces a title logo that is in another language or belongs to another title."))
 CHECK_MODES = (("preview", "Preview: list them in the log, change nothing"), ("live", "Live: fix them"), ("off", "Off"))
+
+
+def has_model(w):
+    """Who writes parent tips and reads TMDb keywords: "Claude", "Your model", or "" for the Simple rules, which
+    do neither. The page leaves out what would do nothing."""
+    return {"claude": "Claude", "llm": "Your model"}.get(w.val("JUDGE", "claude"), "")
+
+
+def checks(w):
+    """The checks this setup can run. The logo check needs Claude, so it is neither shown nor saved without it."""
+    return [c for c in CHECKS if c[0] != "LOGO_CHECK" or w.val("JUDGE", "claude") == "claude"]
+
+
 # Limits: (setting, label, hint, Curator's default, lowest, highest, Plex only)
 LIMITS = (
     ("MAX_CALLS_PER_RUN", "Titles sent to Claude per night, at most", "The rest wait for the next night.", 600, 1, 100000, False),
@@ -636,14 +649,14 @@ class Wizard:
             self.v["PAGE_PASSWORD_HASH"] = pk.hash_password(password)
         self.v.update({"TZ": tz, "RUN_AT": f"{int(at[1]):02d}:{at[2]}", "TMDB_KEY": tmdb,
                        "AGE_GROUPS": ",".join(map(str, groups)),
-                       "PARENT_NOTES": "1" if form.get("notes") else "0", "TAUTULLI_URL": url, "TAUTULLI_KEY": key})
+                       "PARENT_NOTES": "1" if form.get("notes") and has_model(self) else "0", "TAUTULLI_URL": url, "TAUTULLI_KEY": key})
         self.done.add("options")
         return "advanced"
 
     def advanced(self, form):
         chosen = {}
         plex = self.kind == "plex"
-        for key, label, _ in CHECKS:
+        for key, label, _ in checks(self):
             if form.get(key) not in dict(CHECK_MODES):
                 raise Problem(f"Choose what to do about {label.lower()}.")
             chosen[key] = form[key]
@@ -671,7 +684,7 @@ class Wizard:
         if step == "advanced":
             # Saved as shown, not left out: unset, Curator's own start for the two checks on Plex is live, and
             # the page promises preview.
-            shown = [(k, "preview") for k, _, _ in CHECKS] + [(lim[0], str(lim[3])) for lim in LIMITS] + [("REPORT_WEEKDAY", "6")]
+            shown = [(k, "preview") for k, _, _ in checks(self)] + [(lim[0], str(lim[3])) for lim in LIMITS] + [("REPORT_WEEKDAY", "6")]
             return self.advanced({k: self.val(k, default) for k, default in shown})
         self.done.add(step)
         return "advanced" if step == "options" else "folders" if self.roots and "folders" not in self.done else "claude"
@@ -937,23 +950,27 @@ def render(w, step, error="", form=None):
                          "the log. Start typing a city.", placeholder="America/Chicago", more=' list="zones"')
                  + f'<datalist id="zones">{zones}</datalist>'
                  + field("Nightly run at", "run_at", form.get("run_at", w.val("RUN_AT", "02:15")),
-                         "24-hour clock, in that time zone.", placeholder="02:15")
-                 + tick("Write parent tips into the summaries", "notes",
-                        form.get("notes") if form else w.val("PARENT_NOTES", "0") == "1",
-                        f"Claude writes a short tip for parents about each kids title. Ticked, Curator adds it to "
-                        f"the title's summary in {name}." + guide("notes"))
-                 + field("Age groups", "age_groups", form.get("age_groups", w.val("AGE_GROUPS")),
-                         "Optional. Ages with commas between them. Curator then labels each kids title with the "
-                         "youngest group it suits (<code>age-4</code>, <code>age-7</code>, <code>age-10</code>), and "
-                         f"you let each child's {name} account see only the labels for their age. Leave empty for "
-                         "one kids library with no age groups." + guide("ages")
-                         + guide(f"ages-{w.kind}", f"Restricting an account in {name}"), placeholder="4, 7, 10")
-                 + '<h3 class="g">Extras</h3>'
-                 + field("TMDb API key", "tmdb", "", "Optional. Adds TMDb's keywords to what Claude is told about a "
-                         "title, which makes its decisions better. Free at themoviedb.org: Settings, API, the "
-                         "<b>API Key</b> (not the read access token).", "password",
-                         keep=w.v.get("TMDB_KEY"))
-                 + (tick("Remove the saved TMDb key", "tmdb_off", form.get("tmdb_off")) if w.v.get("TMDB_KEY") else ""))
+                         "24-hour clock, in that time zone.", placeholder="02:15"))
+        model = has_model(w)
+        if model:
+            inner += tick("Write parent tips into the summaries", "notes",
+                          form.get("notes") if form else w.val("PARENT_NOTES", "0") == "1",
+                          f"{model} writes a short tip for parents about each kids title. Ticked, Curator adds it to "
+                          f"the title's summary in {name}." + guide("notes"))
+        inner += field("Age groups", "age_groups", form.get("age_groups", w.val("AGE_GROUPS")),
+                       "Optional. Ages with commas between them. Curator then labels each kids title with the "
+                       "youngest group it suits (<code>age-4</code>, <code>age-7</code>, <code>age-10</code>), and "
+                       f"you let each child's {name} account see only the labels for their age. Leave empty for "
+                       "one kids library with no age groups." + guide("ages")
+                       + guide(f"ages-{w.kind}", f"Restricting an account in {name}"), placeholder="4, 7, 10")
+        if model or w.kind == "plex":
+            inner += '<h3 class="g">Extras</h3>'
+        if model:
+            inner += (field("TMDb API key", "tmdb", "", f"Optional. Adds TMDb's keywords to what {model.replace('Your', 'your')} is told "
+                            "about a title, which makes its decisions better. Free at themoviedb.org: Settings, "
+                            "API, the <b>API Key</b> (not the read access token).", "password",
+                            keep=w.v.get("TMDB_KEY"))
+                      + (tick("Remove the saved TMDb key", "tmdb_off", form.get("tmdb_off")) if w.v.get("TMDB_KEY") else ""))
         if w.kind == "plex":
             inner += (field("Tautulli address", "tautulli_url", form.get("tautulli_url", w.v.get("TAUTULLI_URL", "")),
                             "Optional. With Tautulli, Curator keeps Most Watched collections in each library. "
@@ -965,7 +982,7 @@ def render(w, step, error="", form=None):
         plex = w.kind == "plex"
         inner = ('<div class="hint lead">These work as they are. Press Continue to keep them.</div>')
         inner += "".join(pick(label, key, CHECK_MODES, form.get(key, w.val(key, "preview")), hint + guide(key))
-                         for key, label, hint in CHECKS)
+                         for key, label, hint in checks(w))
         if w.val("AGE_GROUPS"):
             inner += pick("Age group labels", "AGE_LABELS", AGE_MODES, form.get("AGE_LABELS", w.val("AGE_LABELS", "preview")),
                           "Preview shows the list on Curator's Age groups page without labelling anything."
@@ -1004,16 +1021,21 @@ def render(w, step, error="", form=None):
     rows += [
              ("Page password", "saved" if w.v.get("PAGE_PASSWORD_HASH") else "set in .env" if w.env.get("PAGE_PASSWORD")
               else "none: the page asks for a code from the log", "options"),
-             ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}', "options"),
-             ("Parent tips in summaries", "yes" if w.val("PARENT_NOTES", "0") == "1" else "no", "options"),
-             ("Age groups", f'{w.val("AGE_GROUPS").replace(",", ", ")} (labels: {w.val("AGE_LABELS", "preview")})'
-              if w.val("AGE_GROUPS") else "none", "options"),
-             ("TMDb key", "saved" if w.v.get("TMDB_KEY") else "none", "options")]
+             ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}', "options")]
+    model = has_model(w)
+    if model:
+        rows += [("Parent tips in summaries", "yes" if w.val("PARENT_NOTES", "0") == "1" else "no", "options")]
+    rows += [("Age groups", f'{w.val("AGE_GROUPS").replace(",", ", ")} (labels: {w.val("AGE_LABELS", "preview")})'
+              if w.val("AGE_GROUPS") else "none", "options")]
+    if model:
+        rows += [("TMDb key", "saved" if w.v.get("TMDB_KEY") else "none", "options")]
     if w.kind == "plex":
         rows += [("Tautulli", w.v.get("TAUTULLI_URL") or "not set up (no Most Watched)", "options")]
     modes = {"preview": "preview", "live": "live", "off": "off"}
-    rows += [("Match check, logo check", f'{modes.get(w.val("MATCH_FIX", "preview"), "preview")}, '
-                                         f'{modes.get(w.val("LOGO_CHECK", "preview"), "preview")}', "advanced")]
+    shown = [key for key, _, _ in checks(w)]
+    names = {"MATCH_FIX": "Match check", "LOGO_CHECK": "logo check"}
+    rows += [(", ".join(names[k] for k in shown), ", ".join(modes.get(w.val(k, "preview"), "preview") for k in shown),
+              "advanced")]
     if w.settings:
         note = ("Saving restarts Curator with these settings. It takes a few seconds, and a nightly run in progress "
                 "has to finish first.")

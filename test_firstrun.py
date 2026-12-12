@@ -479,6 +479,42 @@ class Steps(unittest.TestCase):
         self.w.options({"tautulli_url": "http://tautulli.example.com:8181", "tautulli_key": "tk"})
         self.assertEqual(self.w.v["TAUTULLI_URL"], "")
         self.assertNotIn("Tautulli", fr.render(self.w, "options"))
+        self.assertNotIn("WATCH_DAYS", fr.render(self.w, "advanced"))
+
+    def test_only_what_who_decides_can_do_is_shown(self):
+        """Parent tips and TMDb keywords need a model, the logo check needs Claude: without them the page
+        neither shows nor saves them, and the review lists only what is shown."""
+        self.server("jellyfin")
+        self.w.v["JUDGE"] = "rules"
+        page = fr.render(self.w, "options")
+        for gone in ('name="notes"', 'name="tmdb"', "Extras"):
+            self.assertNotIn(gone, page)
+        self.w.options({"notes": "1"})
+        self.assertEqual(self.w.v["PARENT_NOTES"], "0")
+        page = fr.render(self.w, "advanced")
+        self.assertIn('name="MATCH_FIX"', page)
+        self.assertNotIn('name="LOGO_CHECK"', page)
+        self.assertEqual(self.w.advanced({"MATCH_FIX": "live"}), "review")
+        self.assertNotIn("LOGO_CHECK", self.w.v)
+        self.w.skip("advanced")
+        self.assertNotIn("LOGO_CHECK", self.w.v)
+        review = fr.render(self.w, "review")
+        self.assertIn("Match check", review)
+        for gone in ("logo check", "Parent tips", "TMDb key"):
+            self.assertNotIn(gone, review)
+
+        self.w.v["JUDGE"] = "llm"
+        page = fr.render(self.w, "options")
+        self.assertIn("Your model writes a short tip", page)
+        self.assertIn("keywords to what your model is told", page)
+        self.w.options({"notes": "1"})
+        self.assertEqual(self.w.v["PARENT_NOTES"], "1")
+        self.assertNotIn('name="LOGO_CHECK"', fr.render(self.w, "advanced"))
+        self.assertIn("Parent tips", fr.render(self.w, "review"))
+
+        self.w.v["JUDGE"] = "claude"
+        self.assertIn('name="LOGO_CHECK"', fr.render(self.w, "advanced"))
+        self.assertIn("Match check, logo check", fr.render(self.w, "review"))
 
     def test_advanced_step(self):
         self.server("plex")
