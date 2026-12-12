@@ -3,6 +3,32 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.2.0
+
+Curator now tells you when a new version is out. Upgrading is optional; nothing needs to be done by hand.
+
+**Changed**
+- Once a day Curator asks GitHub for its list of releases. When a newer version is out, a banner on the page
+  says so; **Dismiss** hides it for a week, and a version newer still brings it back at once.
+- An **Updates** page, in the row of links at the top: your version, when it last checked, a **Check now**
+  button, the release notes of every newer version, and the steps to update for Docker Compose, Unraid and
+  NAS container apps. Curator doesn't install updates itself: that would need the Docker socket, which
+  controls the whole computer.
+- Nothing about your setup or your library is sent: the check is a plain request for the release list. Turn it off on the
+  Updates page, or for good with `UPDATE_CHECK=off`. The page's choices are kept in the data folder
+  (`update.json`).
+
+**Tests**
+- The update check is tested without reaching GitHub: release notes are escaped, a dismissed banner comes
+  back after a week or for a newer version, a failed check says why and tries again sooner, and the page and
+  its buttons need the login.
+- The release refuses a tag that isn't the version in `curator.py`, and a test keeps that version the same as the
+  newest section here.
+
+**Docs**
+- The features guide has an Updates section, Troubleshooting covers a check that can't reach GitHub, and each
+  install guide's Updating section points to the Updates page.
+
 ## 1.1.2
 
 The setup and Settings pages now show only the settings that do something in your setup. Upgrading is optional; nothing needs to be done by hand, and nothing you saved before is removed.
