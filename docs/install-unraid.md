@@ -52,6 +52,9 @@ titles it would decide and which moves it would make. When it looks right, go on
 
 ## Updating
 
+When a new version is out, Curator's page shows a banner, and its **Updates** page has the release notes
+and these same steps.
+
 On the **Docker** tab click **Check for Updates** at the bottom. When Curator shows **apply update**, click
 it. Your answers and decisions are kept.
 

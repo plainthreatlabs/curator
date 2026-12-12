@@ -105,6 +105,9 @@ The rules file is only used with Claude or a model; Simple (the rules on the set
 
 ## Updating
 
+When a new version is out, Curator's page shows a banner, and its **Updates** page has the release notes
+and these same steps.
+
 Open a terminal in the `curator` folder as in step 3, then:
 
 ```

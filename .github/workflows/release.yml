@@ -20,10 +20,15 @@ jobs:
       - name: Release notes are in CHANGELOG.md
         # Checked first, so a tag without notes publishes nothing.
         run: sh .github/release-notes.sh "${GITHUB_REF_NAME#v}" > /dev/null
+      - name: The tag is the version in curator.py
+        # The Updates page compares the releases with VERSION, so a tag that differs would offer itself as an update.
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '$1 == "VERSION" && $2 == "=" && $3 == "\"" v "\"" { found = 1 } END { exit !found }' curator.py \
+            || { echo "::error::VERSION in curator.py isn't ${GITHUB_REF_NAME#v}"; exit 1; }
       - name: Build and test before publishing
         run: |
           docker build -t curator:test .
-          docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest test_curator test_mediaserver test_firstrun
+          docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest test_curator test_mediaserver test_firstrun test_updates
           docker run --rm -v "$PWD":/src:ro -w /src curator:test python -B -m unittest test_demo
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130    # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f  # v3

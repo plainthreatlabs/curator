@@ -170,6 +170,15 @@ Label it yourself on the media server (`kids` or `not-kids` on Plex; `curator-ki
 tags on Jellyfin and Emby). Curator follows your label that night and learns from it for similar titles.
 [Your own labels](features.md#your-own-labels) shows where to click.
 
+### The Updates page says it couldn't reach GitHub
+
+The daily update check needs the container to reach `api.github.com` over HTTPS. A firewall or a network
+without internet access stops it; Curator works as before, and only the update check is missing. It tries
+again after six hours, or press **Check now** once the network is back. To stop it trying, press **Stop
+checking by itself** on the Updates page, or set `UPDATE_CHECK=off`
+([Changing a setting](features.md#changing-a-setting)). "GitHub refused for now (too many requests from this
+address)" means many devices behind the same address asked GitHub lately; it goes away by itself.
+
 ## Still stuck
 
 Open an issue at <https://github.com/plainthreatlabs/curator/issues> with the last 50 lines of the log.

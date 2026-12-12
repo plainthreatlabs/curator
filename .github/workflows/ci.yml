@@ -18,7 +18,7 @@ jobs:
       - name: Build the image
         run: docker build -t curator:test .
       - name: Unit tests
-        run: docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest -v test_curator test_mediaserver test_firstrun
+        run: docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest -v test_curator test_mediaserver test_firstrun test_updates
       - name: The demo
         run: docker run --rm -v "$PWD":/src:ro -w /src curator:test python -B -m unittest test_demo
       - name: Lint (syntax and risky calls)

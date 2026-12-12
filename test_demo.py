@@ -66,6 +66,16 @@ class Demo(unittest.TestCase):
         self.assertFalse(demo.curator._run_lock.locked())
         self.assertIn("Step 6", post("/setup/claude", judge="rules", middle="kids"))     # on to Options
 
+    def test_updates_page_shows_a_made_up_version_and_asks_nobody(self):
+        self.assertNotIn("is available", get("/"))        # the banner starts dismissed, so the pictures stay plain
+        page = get("/updates")
+        self.assertIn(f"Version {demo.NEXT} is available", page)
+        self.assertIn("An example fix.", page)
+        demo.curator.UPDATES.state["tried"] = 0
+        self.assertIn(f"Version {demo.NEXT} is available", post("/updates/check"))     # from the demo's own list
+        self.assertEqual(demo.curator.UPDATES.state.get("error"), "")
+        self.assertFalse(os.path.exists(os.path.join(demo.DATA, "update.json")))
+
 
 if __name__ == "__main__":
     unittest.main()

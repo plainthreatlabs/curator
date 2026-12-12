@@ -62,7 +62,9 @@ Every night, in this order (step 5 is Plex only):
 6. **Checks title logos** and replaces one that names a different title.
 
 Between runs, on Plex, it watches for kids titles that leaked back into the main library and has Plex drop
-them. On one day a week it emails a short summary (optional).
+them. On one day a week it emails a short summary (optional). When a new version of Curator is out, its page
+shows a banner and an **Updates** page with the release notes and the steps to update; Curator doesn't
+update itself ([Updates](docs/features.md#updates)).
 
 ## Age groups
 
@@ -107,6 +109,9 @@ tags of that item then stop updating).
 - **Caps on changes.** At most `MAX_MOVES_PER_RUN` moves, `MAX_MATCH_FIXES_PER_RUN` re-matches and
   `MAX_LOGO_FIXES_PER_RUN` logo changes a night. A move is refused unless the title sits directly in one of
   the two folders of its group.
+- **GitHub once a day.** The update check asks GitHub (`api.github.com`) for the list of Curator releases;
+  nothing about your setup or library is sent. Turn it off on the Updates page or with `UPDATE_CHECK=off`;
+  then GitHub is asked only when you press **Check now** there.
 - **Never deletes media.** Curator moves folders through Radarr/Sonarr and edits metadata on the server
   (labels or tags, and summaries when parent tips are on). It deletes only the Most Watched collections it
   created, when they become empty.
@@ -384,6 +389,7 @@ are refused, which keeps a web page elsewhere from reaching Curator through your
 | `MOVIES_ROOT`, `KIDS_MOVIES_ROOT`, `TV_ROOT`, `KIDS_TV_ROOT` | `/Movies`, `/Movies/_Kids`, `/TV Shows`, `/TV Shows/_Kids` | folders as Radarr/Sonarr see them |
 | `RUN_AT` | `02:15` | nightly run, in the `TZ` time zone |
 | `TZ` | `UTC` | your time zone, e.g. `Europe/London` |
+| `UPDATE_CHECK` | empty | `off` stops the daily update check, `on` keeps it on; either way the Updates page can't change it then. Empty: the Updates page has the switch (on to start with) |
 | `SWEEP_MINUTES` | `30` | leak sweep interval (Plex only); `0` turns it off |
 | `REPORT_WEEKDAY` | `6` | weekly email day, Monday = 0 |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `REPORT_TO`, `SMTP_FROM` | none (port 587) | weekly email; skipped unless host, user, password and `REPORT_TO` are set, and only sent with `MODE=live`. See [The weekly email](docs/features.md#the-weekly-email) |
@@ -422,7 +428,8 @@ answer saved by the setup page still takes the place of both.
 
 ## Back up, roll back, remove
 
-Updating is in your install guide (each has an **Updating** section).
+Updating is in your install guide (each has an **Updating** section), and on Curator's **Updates** page
+once a new version is out.
 
 - **Back up:** copy Curator's data folder. It holds your settings, every decision, your answers on the decide
   page and the month's spend. With the example Compose file it is the `data` folder beside `compose.yaml`;
@@ -469,7 +476,7 @@ waiting for you.
 
 ```sh
 docker build -t curator:test .
-docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest -v test_curator test_mediaserver test_firstrun
+docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest -v test_curator test_mediaserver test_firstrun test_updates
 docker run --rm -v "$PWD":/src:ro -w /src curator:test python -B -m unittest test_demo
 ```
 

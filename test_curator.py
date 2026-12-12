@@ -893,6 +893,62 @@ class SecretFiles(unittest.TestCase):
                 curator.secret_files({"PLEX_TOKEN_FILE": path})
 
 
+class UpdatesPage(unittest.TestCase):
+    """The Updates page and the banner, behind the page login (the check itself is in test_updates)."""
+    PORT = 18095
+    AUTH = {"Authorization": "Basic " + base64.b64encode(b"curator:pw").decode()}
+
+    def setUp(self):
+        self.c = reloaded(PAGE_PASSWORD="pw", PAGE_USER="curator", JUDGE="rules")
+        self.c.UPDATES = self.c.updates.Updates("Curator", "plainthreatlabs/curator", "1.1.2", tempfile.mkdtemp(),
+                                                lambda m: None, env={})
+        self.c.UPDATES.fetch = lambda: [{"tag_name": "v9.0.0", "body": "**Changed**\n- Something new."}]
+        self.server = pk.start_server(self.PORT, self.c.DecideHandler)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        importlib.reload(curator)
+
+    def get(self, path):
+        return ask(self.PORT, "GET", path, **self.AUTH)
+
+    def test_the_page_and_its_buttons_need_the_login(self):
+        self.assertEqual(ask(self.PORT, "GET", "/updates")[0], 401)
+        for path in ("/updates/check", "/updates/dismiss", "/updates/auto"):
+            self.assertEqual(ask(self.PORT, "POST", path, "auto=off")[0], 401, path)
+        self.assertEqual(ask(self.PORT, "POST", "/updates/auto", "auto=off", Origin="http://other.example", **self.AUTH)[0], 403)
+        self.assertTrue(self.c.UPDATES.auto())
+        self.assertEqual(self.c.UPDATES.releases(), [])
+        self.assertEqual(ask(self.PORT, "POST", "/updates/other", "", **self.AUTH)[0], 404)
+
+    def test_check_now_and_the_notes(self):
+        page = self.get("/updates")[2]
+        self.assertIn("<h1>Updates</h1>", page)
+        self.assertIn("Curator 1.1.2", page)
+        self.assertIn('aria-current="page">Updates</a>', page)
+        status, headers, _ = ask(self.PORT, "POST", "/updates/check", "", **self.AUTH)
+        self.assertEqual((status, headers["Location"]), (303, "/updates"))
+        page = self.get("/updates")[2]
+        self.assertIn("Version 9.0.0 is available", page)
+        self.assertIn("<li>Something new.</li>", page)
+
+    def test_the_banner_is_on_every_page_until_dismissed(self):
+        self.c.UPDATES.check()
+        for path in ("/", "/tools"):
+            page = self.get(path)[2]
+            self.assertIn("Curator 9.0.0 is available", page)
+            self.assertIn('href="/updates">Updates</a>', page)
+        status, headers, _ = ask(self.PORT, "POST", "/updates/dismiss", "back=/tools", **self.AUTH)
+        self.assertEqual((status, headers["Location"]), (303, "/tools"))
+        self.assertNotIn("9.0.0 is available", self.get("/")[2])
+
+    def test_version_is_the_newest_in_the_changelog(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "CHANGELOG.md"), encoding="utf-8") as f:
+            top = next(line[3:].strip() for line in f if line.startswith("## "))
+        self.assertEqual(curator.VERSION, top, "VERSION in curator.py and the top section of CHANGELOG.md differ")
+
+
 class Tools(unittest.TestCase):
     """The Tools page: the terminal commands as buttons, behind the page login, one job at a time."""
     PORT = 18094

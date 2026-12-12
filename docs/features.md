@@ -16,6 +16,7 @@ read [Going live](going-live.md) for the preview switches.
 - [The leak sweep](#the-leak-sweep)
 - [The weekly email](#the-weekly-email)
 - [Running a command](#running-a-command)
+- [Updates](#updates)
 
 ## Changing a setting
 
@@ -30,7 +31,8 @@ else.
 [Going live](going-live.md). Otherwise they are named settings like the ones below.
 
 **As a named setting.** A few things are not on the page: the weekly email (`SMTP_...`,
-`REPORT_TO`), `PAGE_URL`, `PAGE_HOSTS`, `CA_FILE` and the Claude model. (`SWEEP_MINUTES` and `WATCH_DAYS`
+`REPORT_TO`), `PAGE_URL`, `PAGE_HOSTS`, `CA_FILE` and the Claude model. (The daily update check is switched
+on the **Updates** page; `UPDATE_CHECK` sets it for good.) (`SWEEP_MINUTES` and `WATCH_DAYS`
 are on Plex's **Advanced** step of Settings; as named settings they count only without the setup page.)
 A named setting the setup page also asks about is ignored once the page has saved its answer. Where you put
 one depends on your install:
@@ -327,3 +329,26 @@ removing age labels act at once.
 
 The output of these commands prints in the terminal you typed them in. It is not in
 `docker compose logs` or on the Tools page.
+
+## Updates
+
+Curator tells you when a new version is out. Once a day it asks GitHub for its list of releases; nothing
+about your setup or your library is sent. When there is a newer version:
+
+- a banner under the links at the top of each page says so, with a link to the **Updates** page. **Dismiss**
+  hides it for a week; a version newer still brings it back at once.
+- the **Updates** page (open **Updates** at the top) shows each newer version's release notes and the steps to
+  update for each kind of install.
+
+**Check now** on the Updates page asks GitHub straight away. **Stop checking by itself** turns the daily
+check off (only Check now asks then), and the same button turns it back on. `UPDATE_CHECK=off` as a named
+setting ([Changing a setting](#changing-a-setting)) turns it off for good, and the page can't switch it on.
+The Updates page's choices are saved in the data folder (`update.json`).
+
+Curator doesn't install updates itself. To replace its own image it would need the Docker socket, and
+anything holding that controls the whole computer, so the page shows the one command or click that does it
+instead: the same steps as your install guide's **Updating** section. Settings and decisions are kept.
+
+**To check it worked:** the Updates page says "Last checked: just now" after **Check now**, and "This is the
+newest version" or "Version ... is available". If it says it couldn't reach GitHub, see
+[Troubleshooting](troubleshooting.md#the-updates-page-says-it-couldnt-reach-github).

@@ -9,6 +9,7 @@ folder that is gone when the demo stops.
     /         the decide page          /setup    the setup page, filled in
     /code     the setup-code page      /settings the Settings page
     /email    the weekly email         /tools    the Tools page
+    /updates  the Updates page, with a made-up newer version (its banner starts dismissed)
 """
 import datetime as dt
 import json
@@ -22,7 +23,8 @@ DATA = tempfile.mkdtemp(prefix="curator-demo-")
 SETUP_DATA = tempfile.mkdtemp(prefix="curator-demo-setup-")
 for name in list(os.environ):        # the demo never uses real settings, whatever the container was given
     if name.split("_")[0] in ("PLEX", "JELLYFIN", "EMBY", "RADARR", "SONARR", "TAUTULLI", "TMDB", "ANTHROPIC",
-                              "LLM", "SMTP", "MEDIA", "MOVIES", "TV", "KIDS", "PAGE", "MODE", "MOVES", "POLICY"):
+                              "LLM", "SMTP", "MEDIA", "MOVIES", "TV", "KIDS", "PAGE", "MODE", "MOVES", "POLICY",
+                              "UPDATE"):
         del os.environ[name]
 os.environ.update(DATA_DIR=DATA, PAGE_URL="http://curator.example.com:8080", POLICY_FILE=os.path.join(DATA, "none"))
 PORT = int(os.environ.get("DEMO_PORT", "8080"))
@@ -126,6 +128,21 @@ curator.LOG_LINES.extend(f"2026-01-11 {line}" for line in (
     "02:15:39 would move to Kids TV: Tiny Tractors (2022)",
     "02:15:40 preview: 11 titles would be sent to Claude; exact data in /data/preview.jsonl",
     "02:15:40 run done: 0 titles sent to Claude this run; this month 37 titles, $0.0600 of $1.00"))
+# A made-up newer version for the Updates page. Check now answers from this list: the demo never asks GitHub. The
+# banner starts dismissed, so the other pages (and the pictures taken from them) look as they usually do.
+_major, _minor, _ = curator.updates.parse(curator.VERSION)
+NEXT = f"{_major}.{_minor + 1}.0"
+RELEASES = [{"tag_name": f"v{NEXT}", "published_at": "2026-01-20T10:00:00Z",
+             "html_url": "https://github.com/plainthreatlabs/curator/releases",
+             "body": "A made-up release, to show how the Updates page looks. Upgrading is optional.\n\n"
+                     "**Changed**\n- An example change, with `code` in it.\n- A longer example change whose line\n"
+                     "  carries on here.\n\n**Fixed**\n- An example fix."},
+            {"tag_name": f"v{curator.VERSION}", "published_at": "2026-01-05T10:00:00Z", "body": "The version this demo is."}]
+curator.UPDATES.fetch = lambda: RELEASES
+curator.UPDATES._save = lambda: True     # Dismiss and the switch last while the demo runs; nothing is written
+curator.UPDATES.state.update(releases=curator.UPDATES._read(RELEASES), checked=time.time() - 3 * 3600,
+                             tried=time.time() - 3 * 3600, dismissed=NEXT, dismissed_at=time.time())
+
 SETUP = firstrun.Flow(lambda: filled(SETUP_DATA))
 SETUP.home = "/setup"        # the first setup normally lives at /, where the demo shows the decide page
 
@@ -169,7 +186,7 @@ def main():
     pk.start_server(PORT, Demo)
     print(f"Curator demo on port {PORT}: made-up titles, nothing is contacted, nothing is kept.\n"
           "  /  the decide page   /setup  the setup page   /settings  Settings   /email  the weekly email   "
-          "/tools  the Tools page   /code  the setup-code page", flush=True)
+          "/tools  the Tools page   /code  the setup-code page   /updates  the Updates page", flush=True)
     try:
         while True:
             time.sleep(3600)

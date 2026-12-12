@@ -50,8 +50,11 @@ from pydantic import BaseModel
 import firstrun        # the setup page, served until a media server is set
 import mediaserver
 import pagekit as pk   # shared email + page look (pagekit.py)
+import updates         # the daily update check and the Updates page
 from mediaserver import http_json
 from pagekit import esc
+
+VERSION = "1.1.2"      # the release this is; the release workflow refuses a tag that doesn't match it
 
 # ---------------------------------------------------------------- settings
 
@@ -361,6 +364,10 @@ def log(*a):
 
 
 # ---------------------------------------------------------------- HTTP helpers
+
+# The daily update check (updates.py); its answer is kept in the data folder beside the settings.
+UPDATES = updates.Updates("Curator", "plainthreatlabs/curator", VERSION, DATA, log, env=ENV)
+
 
 def plex(path, method="GET", **params):
     """A Plex API call, for the parts that only exist on Plex (leak sweep, Most Watched collections)."""
@@ -1859,8 +1866,14 @@ def render_tools(problem=""):
 def menu(current):
     """The row of links under each page's title. Age groups and Settings only where this Curator has them; a
     Curator set up by environment variables is changed there, so it has no Settings page."""
-    return pk.nav([("/", "To decide")] + ([("/ages", "Age groups")] if AGE_GROUPS else []) + [("/tools", "Tools")]
-                  + ([("/settings", "Settings")] if SAVED else []), current)
+    nav = pk.nav([("/", "To decide")] + ([("/ages", "Age groups")] if AGE_GROUPS else []) + [("/tools", "Tools")]
+                 + ([("/settings", "Settings")] if SAVED else []) + [("/updates", "Updates")], current)
+    return nav + ("" if current == "/updates" else UPDATES.banner(current))     # when a newer version is out
+
+
+def render_updates():
+    return pk.page("Updates", menu("/updates") + UPDATES.page(), sub=f"Curator {esc(UPDATES.version)}",
+                   css=updates.PAGE_CSS + firstrun.BRAND_CSS, width=720)
 
 
 def render_live_confirm(choice):
@@ -1936,7 +1949,7 @@ class DecideHandler(pk.PageHandler):
             return self.reply(200, metrics_text(), "text/plain; version=0.0.4")
         if path == "/favicon.ico":
             return self.reply(200, firstrun.LOGO, "image/svg+xml", firstrun.ICON_HEADERS)
-        if path not in ("/", "/settings", "/ages", "/tools") or (path == "/settings" and not SAVED) or (path == "/ages" and not AGE_GROUPS):
+        if path not in ("/", "/settings", "/ages", "/tools", "/updates") or (path == "/settings" and not SAVED) or (path == "/ages" and not AGE_GROUPS):
             return False
         if firstrun.refused_host(self, PAGE_HOSTS) or self.login_needed("settings" if path == "/settings" else "page"):
             return
@@ -1946,6 +1959,8 @@ class DecideHandler(pk.PageHandler):
             return self.reply(200, render_ages(), pk.HTML)
         if path == "/tools":
             return self.reply(200, render_tools(), pk.HTML)
+        if path == "/updates":
+            return self.reply(200, render_updates(), pk.HTML)
         self.reply(200, render_page(), pk.HTML)
 
     def do_POST(self):
@@ -1966,6 +1981,9 @@ class DecideHandler(pk.PageHandler):
             return SETTINGS.post(self, path, form)
         if path.startswith("/tools/"):
             return self.post_tools(path, form)
+        if path.startswith("/updates/"):
+            to = UPDATES.post(path, lambda k: form.get(k, ""))
+            return self.reply(303, "", headers={"Location": to}) if to else self.reply(404, "not found")
         key, label = form.get("key", ""), form.get("label")
         if path == "/age":
             return self.post_age(key, form.get("group", ""))
@@ -2182,6 +2200,7 @@ def main():
         run_once()
         return
     serve_page()
+    UPDATES.start()
     if SWEEP_MINUTES > 0 and IS_PLEX:
         threading.Thread(target=sweep_loop, daemon=True).start()
     hh, mm = map(int, RUN_AT.split(":"))

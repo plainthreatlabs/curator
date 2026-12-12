@@ -78,6 +78,9 @@ This keeps Curator's data in a Docker volume, which needs no `chown`.
 
 ## Updating
 
+When a new version is out, Curator's page shows a banner, and its **Updates** page has the release notes
+and these same steps.
+
 ```sh
 docker compose pull && docker compose up -d
 ```

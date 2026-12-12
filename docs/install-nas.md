@@ -78,6 +78,9 @@ titles it would decide and which moves it would make. When it looks right, go on
 
 ## Updating
 
+When a new version is out, Curator's page shows a banner, and its **Updates** page has the release notes
+and these same steps.
+
 In the same app, download the newest `ghcr.io/plainthreatlabs/curator:latest` image and recreate the
 container. In Portainer: open the stack, **Editor**, **Update the stack**, with **Re-pull image and
 redeploy** turned on. The other apps have a similar action on the project or app. Your answers and
