@@ -123,3 +123,5 @@ the nightly run that labels it, not the moment it is added.
 
 - No teen group yet: titles rated PG-13, TV-14 and above are never sent to Claude, so they get no age.
 - It does not change the rating shown on the server.
+- It does not read age tags you made yourself under other names (`little-ones`, `big-kids`): rename them to
+  `age-4` and so on before going live. A setting for this is planned: see the [roadmap](../ROADMAP.md).

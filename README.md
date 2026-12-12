@@ -72,6 +72,7 @@ on the server see only the labels up to their age, so a four-year-old and a ten-
 lists from the same kids library. The age comes from what happens in the title, not from its rating. It
 starts in preview, your own age label on a title always wins, and one command removes the labels again.
 The guide, with the steps for each server: [docs/age-groups.md](docs/age-groups.md).
+What is planned next is in [ROADMAP.md](ROADMAP.md).
 
 ## Your own labels
 
