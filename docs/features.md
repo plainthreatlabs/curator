@@ -340,6 +340,8 @@ about your setup or your library is sent. When there is a newer version:
 - the **Updates** page (open **Updates** at the top) shows each newer version's release notes and the steps to
   update for each kind of install.
 
+<img src="images/updates.png" width="560" alt="The Updates page: version 1.3.0 is available, with its release notes, a Check now button and the steps to update for Docker Compose, Unraid and a NAS">
+
 **Check now** on the Updates page asks GitHub straight away. **Stop checking by itself** turns the daily
 check off (only Check now asks then), and the same button turns it back on. `UPDATE_CHECK=off` as a named
 setting ([Changing a setting](#changing-a-setting)) turns it off for good, and the page can't switch it on.
