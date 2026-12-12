@@ -5,8 +5,9 @@ release notes, a Check now button and the steps to update.
 The app never updates itself. Replacing its own image would need the Docker socket, and whatever holds that
 controls the whole machine, so the Updates page gives the one command (or click) that updates it instead.
 
-Only a plain request for the release list goes to GitHub: nothing about your setup or library. UPDATE_CHECK=off
-in the environment turns the daily check off (on turns it on); without it the Updates page has the switch.
+Only a plain request for the release list goes to GitHub: nothing about your setup or library, nor the
+version you run. UPDATE_CHECK=off in the environment turns the daily check off (on turns it on); without it the
+Updates page has the switch.
 The same file is in every Plain Threat tool. Standard library only, plus pagekit for the look.
 
     UPDATES = updates.Updates("PlaylistMaker", "plainthreatlabs/playlistmaker", VERSION, DATA_DIR, log)
@@ -15,6 +16,7 @@ The same file is in every Plain Threat tool. Standard library only, plus pagekit
     UPDATES.page()                       # the Updates page's body
     UPDATES.post(path, value)            # a POST to /updates/...: where to send the browser next
 """
+import http.client
 import json
 import os
 import re
@@ -115,16 +117,16 @@ pre.cmd{background:#fff;border:1px solid #e4e2dc;border-radius:6px;padding:10px 
 
 
 class Updates:
-    def __init__(self, app, repo, version, data_dir, log=print, env=None, container=""):
+    def __init__(self, app, repo, version, data_dir, log=print, env=None):
         self.app, self.repo, self.version = app, repo, version
-        self.container = container or app.lower()
         self.file = os.path.join(data_dir, STATE_FILE) if data_dir else ""
         self.log = log
         self.env = str((os.environ if env is None else env).get("UPDATE_CHECK", "")).strip().lower()
         if self.env and self.env not in OFF | ON:
             log(f"UPDATE_CHECK={self.env!r} isn't on or off, so it is ignored and the Updates page decides")
             self.env = ""
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()        # the state; held only briefly, never while GitHub answers
+        self.busy = threading.Lock()        # a check is asking GitHub; a second one keeps the last answer
         self.state = self._load()
         self._told_save = False
 
@@ -136,9 +138,26 @@ class Updates:
         try:
             with open(self.file, encoding="utf-8") as fh:
                 data = json.load(fh)
-            return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
             return {}
+        return self._clean(data) if isinstance(data, dict) else {}
+
+    def _clean(self, data):
+        """Only the known keys with the right types, and only whole releases that link to this app's GitHub:
+        an edited or damaged file must not break the pages."""
+        out = {k: float(data[k]) for k in ("checked", "tried", "next", "dismissed_at")
+               if isinstance(data.get(k), (int, float)) and not isinstance(data.get(k), bool)}
+        out.update({k: data[k] for k in ("error", "told", "dismissed") if isinstance(data.get(k), str)})
+        if isinstance(data.get("auto"), bool):
+            out["auto"] = data["auto"]
+        parts = ("version", "date", "notes", "url")
+        kept = data.get("releases") if isinstance(data.get("releases"), list) else []
+        kept = [{k: r[k] for k in parts} for r in kept
+                if isinstance(r, dict) and all(isinstance(r.get(k), str) for k in parts)
+                and parse(r["version"]) and r["url"].startswith(f"https://github.com/{self.repo}/")]
+        if kept:
+            out["releases"] = kept[:KEEP]
+        return out
 
     def can_save(self):
         folder = os.path.dirname(self.file)
@@ -184,11 +203,11 @@ class Updates:
     # ---- asking GitHub
 
     def fetch(self):
-        """GitHub's list of this app's releases (parsed JSON). Raises OSError or ValueError."""
+        """GitHub's list of this app's releases (parsed JSON). Raises OSError, HTTPException or ValueError."""
         req = urllib.request.Request(
             f"https://api.github.com/repos/{self.repo}/releases?per_page={KEEP}",
             headers={"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
-                     "User-Agent": f"{self.app}/{self.version} (+https://github.com/{self.repo})"})
+                     "User-Agent": f"{self.app} (+https://github.com/{self.repo})"})
         with urllib.request.urlopen(req, timeout=10) as r:
             raw = r.read(ANSWER_MAX + 1)
         if len(raw) > ANSWER_MAX:
@@ -219,22 +238,32 @@ class Updates:
             if e.code in (403, 429):
                 return "GitHub refused for now (too many requests from this address). It is asked again later."
             return f"GitHub answered with an error (HTTP {e.code}). It is asked again later."
-        if isinstance(e, ValueError):
+        if isinstance(e, (ValueError, http.client.HTTPException)):     # not JSON, or cut off on the way
             return "GitHub's answer couldn't be read. It is asked again later."
         return ("Couldn't reach GitHub (api.github.com). Check that the container can reach the internet; "
                 "it is asked again later.")
 
     def check(self):
-        """Ask GitHub now and keep the answer. Returns "" or what went wrong (also shown on the Updates page)."""
+        """Ask GitHub now and keep the answer. Returns "" or what went wrong (also shown on the Updates page).
+        While another check is asking, this one doesn't ask again: the answer on its way stands."""
+        if not self.busy.acquire(blocking=False):
+            return self.state.get("error") or ""
+        try:
+            return self._check()
+        finally:
+            self.busy.release()
+
+    def _check(self):
+        try:
+            found, err = self._read(self.fetch()), ""
+        except (OSError, ValueError, http.client.HTTPException) as e:   # HTTPError and timeouts are OSErrors
+            found, err = None, self.reason(e)
         with self.lock:
             now = time.time()
-            try:
-                found = self._read(self.fetch())
-                self.state.update(releases=found, checked=now, error="", next=now + DAY)
-                err = ""
-            except (OSError, ValueError) as e:      # HTTPError and timeouts are OSErrors
-                err = self.reason(e)
+            if err:
                 self.state.update(error=err, next=now + RETRY)
+            else:
+                self.state.update(releases=found, checked=now, error="", next=now + DAY)
             self.state["tried"] = now
             newest = self.newer()
             told = newest and self.state.get("told") != newest[0]["version"]
@@ -257,11 +286,11 @@ class Updates:
     def _loop(self, sleep=time.sleep, forever=True):
         sleep(FIRST_WAIT)
         while True:
-            if self.due():
-                try:
+            try:
+                if self.due():
                     self.check()
-                except Exception as e:      # never stop the loop over one odd answer; the log says what it was
-                    self.log(f"update check failed: {type(e).__name__}: {e}")
+            except Exception as e:      # never stop the loop over one odd answer; the log says what it was
+                self.log(f"update check failed: {type(e).__name__}: {e}")
             if not forever:
                 return
             sleep(3600)

@@ -335,8 +335,9 @@ The output of these commands prints in the terminal you typed them in. It is not
 Curator tells you when a new version is out. Once a day it asks GitHub for its list of releases; nothing
 about your setup or your library is sent. When there is a newer version:
 
-- a banner under the links at the top of each page says so, with a link to the **Updates** page. **Dismiss**
-  hides it for a week; a version newer still brings it back at once.
+- a banner under the links at the top of each page says so, with a link to the **Updates** page (not on
+  Settings, where **Dismiss** would lose what you typed). **Dismiss** hides it for a week; a version newer still
+  brings it back at once.
 - the **Updates** page (open **Updates** at the top) shows each newer version's release notes and the steps to
   update for each kind of install.
 

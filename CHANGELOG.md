@@ -20,8 +20,9 @@ Curator now tells you when a new version is out. Upgrading is optional; nothing 
 
 **Tests**
 - The update check is tested without reaching GitHub: release notes are escaped, a dismissed banner comes
-  back after a week or for a newer version, a failed check says why and tries again sooner, and the page and
-  its buttons need the login.
+  back after a week or for a newer version, a failed check says why and tries again sooner, a second click
+  while GitHub is slow doesn't ask again, a damaged `update.json` breaks no page, and the page and its buttons
+  need the login.
 - The release refuses a tag that isn't the version in `curator.py`, and a test keeps that version the same as the
   newest section here.
 

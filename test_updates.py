@@ -1,8 +1,10 @@
 """Tests for the update check (updates.py). Nothing here reaches GitHub: each test hands in its own answer.
 Run: python -B -m unittest test_updates"""
+import http.client
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -120,6 +122,8 @@ class Checking(Base):
                  (urllib.error.HTTPError("u", 403, "rate", {}, None), "too many requests"),
                  (urllib.error.HTTPError("u", 500, "boom", {}, None), "HTTP 500"),
                  (ValueError("bad json"), "couldn't be read"),
+                 (http.client.IncompleteRead(b"[{"), "couldn't be read"),
+                 (http.client.BadStatusLine("junk"), "couldn't be read"),
                  (TimeoutError("slow"), "Couldn't reach GitHub"))
         for error, words in cases:
             u = self.make(error)
@@ -164,6 +168,70 @@ class Checking(Base):
         u = self.make(RuntimeError("odd"))
         u._loop(sleep=lambda s: None, forever=False)
         self.assertIn("update check failed: RuntimeError: odd", self.lines[-1])
+        u.state["next"] = "soon"            # an odd value in the state stops one look, not the loop
+        u._loop(sleep=lambda s: None, forever=False)
+        self.assertIn("update check failed", self.lines[-1])
+
+    def test_a_second_check_while_one_runs_neither_asks_nor_waits(self):
+        u = self.make()
+        asked, go = threading.Event(), threading.Event()
+
+        def slow():
+            self.calls += 1
+            asked.set()
+            go.wait(5)
+            return ANSWER
+        u.fetch = slow
+        first = threading.Thread(target=u.check)
+        first.start()
+        self.assertTrue(asked.wait(5))
+        started = time.time()
+        u.check_now()                       # a second click while GitHub is slow: the last answer stands
+        u.check()                           # the loop's look at the same moment
+        u.set_auto(False)                   # the other buttons don't wait for GitHub
+        self.assertLess(time.time() - started, 1)
+        go.set()
+        first.join(5)
+        self.assertEqual(self.calls, 1)
+        self.assertEqual(u.newer()[0]["version"], "1.3.0")
+        self.assertFalse(u.auto())
+
+
+class StateFile(Base):
+    def write(self, state):
+        self.dir = tempfile.mkdtemp()
+        with open(os.path.join(self.dir, updates.STATE_FILE), "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        u = updates.Updates("App", "plainthreatlabs/app", "1.2.0", self.dir, print, env={})
+        u.fetch = lambda: ANSWER
+        return u
+
+    def test_wrong_types_are_dropped_and_every_page_still_works(self):
+        u = self.write({"releases": 5, "dismissed": 3, "dismissed_at": "x", "next": "soon", "checked": "y",
+                        "tried": [1], "error": {"a": 1}, "told": [], "auto": "no"})
+        self.assertEqual(u.banner(), "")
+        self.assertIn("Not checked yet", u.page())
+        self.assertTrue(u.due() and u.auto())
+        self.assertEqual(u.check(), "")
+
+    def test_a_release_missing_its_parts_or_linking_elsewhere_is_dropped(self):
+        good = {"version": "1.3.0", "date": "2026-02-01", "notes": "N.",
+                "url": "https://github.com/plainthreatlabs/app/releases/tag/v1.3.0"}
+        u = self.write({"releases": [{"version": "1.5.0"}, dict(good, version="1.4.0", url="https://evil.example/x"),
+                                     dict(good, version="1.4.1", notes=None), good, "junk"],
+                        "dismissed": "1.3.0", "dismissed_at": 1})
+        self.assertEqual([r["version"] for r in u.newer()], ["1.3.0"])
+        self.assertIn("1.3.0 is available", u.banner())
+        self.assertIn("Version 1.3.0", u.page())
+        self.assertNotIn("evil.example", u.page())
+
+    def test_a_list_or_broken_file_is_an_empty_state(self):
+        for content in ("[1, 2]", "{broken", ""):
+            self.dir = tempfile.mkdtemp()
+            with open(os.path.join(self.dir, updates.STATE_FILE), "w", encoding="utf-8") as f:
+                f.write(content)
+            u = updates.Updates("App", "plainthreatlabs/app", "1.2.0", self.dir, print, env={})
+            self.assertEqual((u.state, u.banner()), ({}, ""))
 
 
 class Switch(Base):

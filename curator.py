@@ -1868,7 +1868,8 @@ def menu(current):
     Curator set up by environment variables is changed there, so it has no Settings page."""
     nav = pk.nav([("/", "To decide")] + ([("/ages", "Age groups")] if AGE_GROUPS else []) + [("/tools", "Tools")]
                  + ([("/settings", "Settings")] if SAVED else []) + [("/updates", "Updates")], current)
-    return nav + ("" if current == "/updates" else UPDATES.banner(current))     # when a newer version is out
+    # The banner when a newer version is out; not on Settings, where Dismiss would lose what was typed.
+    return nav + ("" if current in ("/settings", "/updates") else UPDATES.banner(current))
 
 
 def render_updates():

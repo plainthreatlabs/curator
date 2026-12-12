@@ -943,6 +943,11 @@ class UpdatesPage(unittest.TestCase):
         self.assertEqual((status, headers["Location"]), (303, "/tools"))
         self.assertNotIn("9.0.0 is available", self.get("/")[2])
 
+    def test_no_banner_on_settings(self):
+        self.c.UPDATES.check()
+        self.assertIn("9.0.0 is available", self.c.menu("/tools"))
+        self.assertNotIn("9.0.0 is available", self.c.menu("/settings"))   # Dismiss there would lose what was typed
+
     def test_version_is_the_newest_in_the_changelog(self):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "CHANGELOG.md"), encoding="utf-8") as f:
             top = next(line[3:].strip() for line in f if line.startswith("## "))
