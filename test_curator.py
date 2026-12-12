@@ -13,6 +13,7 @@ import os
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -416,14 +417,15 @@ class Login(unittest.TestCase):
 
 class FakeBudget:
     stopped = False
+    fallback_spent = False
 
     def __init__(self):
-        self.errors, self.added = 0, []
+        self.errors, self.added, self.misses = 0, [], 0
 
-    def allow(self, est):
+    def allow(self, est, stand_in=False):
         return True
 
-    def add(self, tin, tout):
+    def add(self, tin, tout, stand_in=False):
         self.added.append((tin, tout))
 
 
@@ -491,8 +493,8 @@ class Judges(unittest.TestCase):
         self.addCleanup(srv.shutdown)
         c = reloaded(JUDGE="llm", LLM_URL=f"http://127.0.0.1:{srv.server_port}/v1/", LLM_MODEL="tiny", LLM_KEY="k", LLM_TIMEOUT="5")
         b = FakeBudget()
-        v = c.ask(None, b, self.FACTS, "the rules")
-        self.assertEqual((v.verdict, b.added, b.errors), ("kids", [(900, 30)], 0))
+        v, source = c.ask(None, b, self.FACTS, "the rules")
+        self.assertEqual((v.verdict, source, b.added, b.errors), ("kids", "tiny", [(900, 30)], 0))
         self.assertEqual([s[2]["response_format"]["type"] for s in seen], ["json_schema", "json_object"])
         path, auth, body = seen[-1]
         self.assertEqual((path, auth, body["model"]), ("/v1/chat/completions", "Bearer k", "tiny"))
@@ -503,8 +505,116 @@ class Judges(unittest.TestCase):
         self.assertEqual(c.Budget().price_in, 0.0)                                  # free unless prices are set
         srv.shutdown()
         srv.server_close()
-        self.assertIsNone(c.ask(None, b, self.FACTS, "the rules"))                  # service gone: retry next run
+        self.assertEqual(c.ask(None, b, self.FACTS, "the rules"), (None, ""))       # service gone: retry next run
         self.assertEqual(b.errors, 1)
+
+
+class FakeClaude:
+    """Stands in for the Anthropic client: answers kids, or raises `fail`."""
+
+    def __init__(self, fail=None):
+        self.calls, self.fail, self.messages = 0, fail, self
+
+    def parse(self, **kw):
+        self.calls += 1
+        if self.fail:
+            raise self.fail
+        usage = types.SimpleNamespace(input_tokens=1_000_000, output_tokens=0)
+        v = curator.VERDICT(verdict="kids", confidence="high", reason="Claude says so", parent_note="")
+        return types.SimpleNamespace(usage=usage, stop_reason="end_turn", parsed_output=v)
+
+
+class LlmFallback(unittest.TestCase):
+    """LLM_FALLBACK=claude: Claude, through the API and within the budget, answers when the model doesn't."""
+    FACTS = Judges.FACTS
+    DEAD = "http://127.0.0.1:9/v1"      # the discard port: nothing listens, so the model is down
+
+    def setUp(self):
+        os.environ["DATA_DIR"] = tempfile.mkdtemp()     # a fresh usage.json for each test
+
+    def tearDown(self):
+        importlib.reload(curator)
+
+    def fallback(self, **env):
+        return reloaded(**{"JUDGE": "llm", "LLM_URL": self.DEAD, "LLM_MODEL": "tiny", "LLM_TIMEOUT": "2",
+                           "LLM_FALLBACK": "claude", **env})
+
+    def test_claude_answers_when_the_model_is_down(self):
+        c = self.fallback(MONTHLY_BUDGET_USD="5")
+        b, claude = c.Budget(), FakeClaude()
+        v, source = c.ask(claude, b, self.FACTS, "the rules")
+        self.assertEqual((v.reason, source, claude.calls), ("Claude says so", "claude-haiku-5-5", 1))
+        self.assertEqual(b.errors, 0)                           # answered: not an error against the run
+        self.assertAlmostEqual(b.m["usd"], 0.10)                # priced as Claude, though the model itself is free
+        self.assertEqual(c.Budget().price_in, 0.0)
+
+    def test_off_by_default(self):
+        c = reloaded(JUDGE="llm", LLM_URL=self.DEAD, LLM_MODEL="tiny", LLM_TIMEOUT="2")
+        claude = FakeClaude()
+        self.assertEqual(c.ask(claude, c.Budget(), self.FACTS, "the rules"), (None, ""))
+        self.assertEqual((c.FALLBACK, claude.calls), (False, 0))
+        self.assertFalse(reloaded(JUDGE="claude", LLM_FALLBACK="claude").FALLBACK)   # only for a model
+        with self.assertRaises(SystemExit):
+            reloaded(LLM_FALLBACK="sometimes")
+
+    def test_the_model_answers_first(self):
+        c = self.fallback()
+        claude = FakeClaude()
+        right = c.VERDICT(verdict="not-kids", confidence="high", reason="model", parent_note="")
+        with mock.patch.object(c, "ask_llm", return_value=right):
+            self.assertEqual(c.ask(claude, c.Budget(), self.FACTS, "the rules"), (right, "tiny"))
+        self.assertEqual(claude.calls, 0)
+
+    def test_a_dead_model_is_skipped_after_three_misses(self):
+        c = self.fallback(MONTHLY_BUDGET_USD="5")
+        b, claude, tried = c.Budget(), FakeClaude(), []
+        with mock.patch.object(c, "ask_llm", side_effect=lambda *a: tried.append(1)):
+            for _ in range(5):
+                self.assertEqual(c.ask(claude, b, self.FACTS, "the rules")[1], "claude-haiku-5-5")
+        self.assertEqual((len(tried), claude.calls, b.errors), (3, 5, 0))
+
+    def test_the_budget_stops_claude_but_not_the_free_model(self):
+        c = self.fallback(MONTHLY_BUDGET_USD="0.0001")          # less than Claude's worst case for one title
+        b, claude = c.Budget(), FakeClaude()
+        self.assertEqual(c.ask(claude, b, self.FACTS, "the rules"), (None, ""))
+        self.assertEqual((claude.calls, b.stopped, b.fallback_spent), (0, None, True))
+        self.assertTrue(b.allow(1000))                          # the model itself is still asked
+        b.m["usd"] = 0.01                                       # the budget lowered after Claude spent more
+        self.assertTrue(b.allow(1000))
+
+    def test_once_the_budget_is_spent_the_model_carries_on_alone(self):
+        c = self.fallback(MONTHLY_BUDGET_USD="0.0001")
+        b, claude = c.Budget(), FakeClaude()
+        right = c.VERDICT(verdict="kids", confidence="high", reason="model", parent_note="")
+        answers = [None, None, None, right]
+
+        def model(budget, *a):
+            v = answers.pop(0)
+            budget.errors += v is None          # as ask_llm counts a miss
+            return v
+        with mock.patch.object(c, "ask_llm", side_effect=model):
+            got = [c.ask(claude, b, self.FACTS, "the rules") for _ in range(4)]
+        self.assertEqual(got[-1], (right, "tiny"))              # still asked after three misses
+        self.assertEqual((b.errors, claude.calls), (3, 0))      # the misses count; Claude was never paid for
+
+    def test_claude_keeps_its_own_price(self):
+        """A model with Claude's name, priced at 0 for the service it runs on: Claude standing in still costs."""
+        c = self.fallback(LLM_MODEL="claude-haiku-5-5", PRICE_IN_PER_MTOK="0", PRICE_OUT_PER_MTOK="0",
+                          MONTHLY_BUDGET_USD="5")
+        b = c.Budget()
+        self.assertEqual(b.cost(1_000_000, 0), 0)
+        self.assertAlmostEqual(b.cost(1_000_000, 0, stand_in=True), 0.10)
+
+    def test_claude_failing_counts_as_an_error(self):
+        c = self.fallback(MONTHLY_BUDGET_USD="5")
+        b = c.Budget()
+        claude = FakeClaude(c.anthropic.APIConnectionError(request=mock.Mock()))
+        self.assertEqual(c.ask(claude, b, self.FACTS, "the rules"), (None, ""))
+        self.assertEqual(b.errors, 1)                           # one title, one error, not two
+
+    def test_an_unpriced_claude_model_refuses_to_run(self):
+        with self.assertRaises(SystemExit):
+            self.fallback(CLAUDE_MODEL="some-other-model").Budget()
 
 
 class FakeServer:

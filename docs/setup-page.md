@@ -68,7 +68,9 @@ it is, and change your mind later in Settings. The page shows only the part that
   to the in-between titles.
 - **A free AI service, or a model on your own machine**: pick Google Gemini, Groq or OpenRouter and paste
   its key; the page says where to make one, and fills in the address and a model itself. Or pick "My own"
-  and give the address and model name of Ollama, LM Studio or a similar service.
+  and give the address and model name of Ollama, LM Studio or a similar service. Tick **If the model doesn't
+  answer, ask Claude instead** to have Claude take the titles the model misses (down, busy, over its limit);
+  the page then asks for an Anthropic API key and a monthly budget, as for Claude.
 - **Claude**: an Anthropic API key (you can add it later) and a monthly budget.
 
 With a model or Claude, the page also asks how old the children are.

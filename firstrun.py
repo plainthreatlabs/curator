@@ -594,6 +594,12 @@ class Wizard:
             self.v.pop("LLM_KEY", None)
             if key:
                 self.v["LLM_KEY"] = key
+            self.v["LLM_FALLBACK"] = "off"
+            if form.get("llm_fallback"):
+                if not (form.get("key", "").strip() or self.val("ANTHROPIC_API_KEY")):
+                    raise Problem("Claude can stand in only with an Anthropic API key. Paste one, or untick the box.")
+                self.claude_key(form)
+                self.v["LLM_FALLBACK"] = "claude"
         if judge == "rules":
             middle = form.get("middle") or self.val("RULES_MIDDLE", "ask")
             if middle not in dict(MIDDLES):
@@ -605,10 +611,15 @@ class Wizard:
                 self.v.update({"RULES_KIDS_RATINGS": ",".join(ratings), "RULES_KIDS_GENRES": ",".join(genres)})
             self.v["RULES_MIDDLE"] = middle
         self.v["JUDGE"] = judge
-        if judge != "claude":
-            self.v["AUDIENCE"] = audience
-            self.done.add("claude")
-            return "options"
+        if judge == "claude":
+            self.claude_key(form)
+        self.v["AUDIENCE"] = audience
+        self.done.add("claude")
+        return "options"
+
+    def claude_key(self, form):
+        """The Claude key (when one is pasted, after a check that it works) and the monthly budget, for Claude
+        deciding or standing in for the model."""
         try:
             budget = float(form.get("budget", "").strip() or "1.00")
         except ValueError:
@@ -619,9 +630,7 @@ class Wizard:
         if key:
             check_claude(key, self.model)
             self.v["ANTHROPIC_API_KEY"] = key
-        self.v["AUDIENCE"], self.v["MONTHLY_BUDGET_USD"] = audience, f"{budget:.2f}"
-        self.done.add("claude")
-        return "options"
+        self.v["MONTHLY_BUDGET_USD"] = f"{budget:.2f}"
 
     def options(self, form):
         tz = form.get("tz", "").strip() or "UTC"
@@ -762,6 +771,9 @@ CSS += KIND_CSS
 # model", only the picked service's fields and hint (class v v-<service>) stay on the page.
 CSS += "".join(f"form.s:has(select[name=judge] option[value={k}]:checked) .j:not(.j-{k}){{display:none}}" for k in JUDGES)
 CSS += "".join(f"form.s:has(select[name=llm_service] option[value={k}]:checked) .v:not(.v-{k}){{display:none}}" for k in SERVICES)
+# Under "a model", Claude's key and budget show only once its tick box asks Claude to stand in.
+CSS += ("form.s:has(select[name=judge] option[value=llm]:checked):not(:has(input[name=llm_fallback]:checked))"
+        " .fb{display:none}")
 CSS += ".j .pick label{font-weight:400;padding:7px 12px}"
 
 
@@ -927,10 +939,15 @@ def render(w, step, error="", form=None):
                          "As the service lists it. For a free service, leave it empty to use the one named above.",
                          placeholder="llama3.2:3b")
                  + field("Key", "llm_key", "", "Ollama and LM Studio don't need one.",
-                         "password", keep=have_llm))
+                         "password", keep=have_llm)
+                 + tick("If the model doesn't answer, ask Claude instead", "llm_fallback",
+                        form.get("llm_fallback") if form else w.val("LLM_FALLBACK") == "claude",
+                        "For when the model is down, busy or over its own limit. Needs an Anthropic API key, and "
+                        "those titles cost a little, within the monthly budget below."))
         claude = ("<h3>Claude</h3>"
-                  + field("Anthropic API key", "key", "", "Optional for now: a preview run sends nothing to Claude. "
-                          "Make a key just for Curator at console.anthropic.com and set a spend limit on it there.",
+                  + field("Anthropic API key", "key", "", "Optional for now when Claude decides: a preview run sends "
+                          "nothing to Claude. Needed now when Claude stands in for the model. Make a key just for "
+                          "Curator at console.anthropic.com and set a spend limit on it there.",
                           "password", keep=have)
                   + field("Monthly budget for Claude, in US dollars", "budget",
                           form.get("budget", w.v.get("MONTHLY_BUDGET_USD", "1.00")),
@@ -941,7 +958,7 @@ def render(w, step, error="", form=None):
                       + guide("judge", "Compare the three"))
                  + f'<div class="j j-rules"><h3>Simple</h3>{simple}</div>'
                  + f'<div class="j j-llm">{model}</div>'
-                 + f'<div class="j j-claude">{claude}</div>'
+                 + f'<div class="j j-claude j-llm fb">{claude}</div>'
                  + f'<div class="j j-llm j-claude">{audience}</div>')
         return form_page(w, step, inner, "Test and continue", error)
     if step == "options":
@@ -1023,6 +1040,8 @@ def render(w, step, error="", form=None):
                  ("Kids ratings and genres", f'{", ".join(ratings)}; {", ".join(genres)}', "claude")]
     elif judge == "llm":
         rows += [("Who decides", f'the model {w.val("LLM_MODEL")} at {w.val("LLM_URL")}', "claude"),
+                 ("When it doesn't answer", f'Claude, within ${w.val("MONTHLY_BUDGET_USD", "1.00")} a month'
+                  if w.val("LLM_FALLBACK") == "claude" else "the title waits for the next run", "claude"),
                  ("Children", w.v.get("AUDIENCE") or "not said", "claude")]
     else:
         rows += [("Who decides", "Claude", "claude"),

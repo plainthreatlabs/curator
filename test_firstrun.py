@@ -324,6 +324,29 @@ class Steps(unittest.TestCase):
         for part in ('name="judge"', 'value="rules" selected', 'name="llm_url"', 'name="middle"'):
             self.assertIn(part, page)
 
+    def test_claude_can_stand_in_for_the_model(self):
+        self.server()
+        own = {"judge": "llm", "llm_url": "ollama.example.com:11434/v1", "llm_model": "llama3.2:3b"}
+        with self.assertRaises(fr.Problem) as c:                              # ticked, but no Claude key anywhere
+            self.w.claude({**own, "llm_fallback": "1"})
+        self.assertIn("API key", str(c.exception))
+        with self.assertRaises(fr.Problem):                                   # ticked: the budget is checked now
+            self.w.claude({**own, "llm_fallback": "1", "key": "sk-test", "budget": "nonsense"})
+        self.assertEqual(self.w.claude({**own, "llm_fallback": "1", "key": " sk-test ", "budget": "0.5"}), "options")
+        self.assertEqual(self.asked[-1], ("sk-test", "claude-haiku-5-5"))    # the key was tested before it was saved
+        self.assertEqual((self.w.v["LLM_FALLBACK"], self.w.v["ANTHROPIC_API_KEY"], self.w.v["MONTHLY_BUDGET_USD"]),
+                         ("claude", "sk-test", "0.50"))
+        self.assertIn("Claude, within $0.50 a month", fr.render(self.w, "review"))
+        page = fr.render(self.w, "claude")
+        self.assertIn('name="llm_fallback" value="1" checked', page)
+        self.assertNotIn("sk-test", page)
+        self.w.claude({**own, "llm_fallback": "1"})                           # the saved key is enough the next time
+        self.assertEqual(self.w.v["LLM_FALLBACK"], "claude")
+        self.w.claude(own)                                                    # unticked: off, the key stays saved
+        self.assertEqual((self.w.v["LLM_FALLBACK"], self.w.v["ANTHROPIC_API_KEY"]), ("off", "sk-test"))
+        self.assertIn("waits for the next run", fr.render(self.w, "review"))
+        self.assertIn(".fb{display:none}", fr.CSS)                            # its key and budget show once it's ticked
+
     def test_a_new_setup_starts_on_the_free_choice(self):
         self.server()
         page = fr.render(self.w, "claude")

@@ -309,12 +309,20 @@ any other service; `.env.example` has the addresses.
 
 **A model of your own (`JUDGE=llm`).** Set `LLM_URL` to the service's address, ending in `/v1` for Ollama
 (`http://ollama.example.com:11434/v1`), and `LLM_MODEL` to the model's name as the service lists it
-(`llama3.2:3b`). `LLM_KEY` is only for services that ask for one. Nothing is sent to Anthropic. A hosted
+(`llama3.2:3b`). `LLM_KEY` is only for services that ask for one. Nothing is sent to Anthropic unless you
+turn on Claude as a stand-in (below). A hosted
 service works too; it counts as free unless you set `PRICE_IN_PER_MTOK` and `PRICE_OUT_PER_MTOK`, and the
 title facts then go to that service. In our test on 150 titles, a 7B and a 14B local model agreed with Claude and
 with labels set by hand on 94 and 96 titles in 100; your library and rules will
 differ, so run in preview first. Ollama's default context window (4096 tokens) is enough until
 you have labelled many titles yourself; raise it in Ollama if answers stop making sense.
+
+**Claude as a stand-in (`LLM_FALLBACK=claude`).** With a free service or a model of your own, a title the model
+doesn't answer (it is down, busy, over its own limit, or its answer can't be read) waits for the next night. With
+`LLM_FALLBACK=claude` and an `ANTHROPIC_API_KEY`, Claude answers it instead, through the API and within
+`MONTHLY_BUDGET_USD`; once that is spent the model carries on alone. After three misses in a row Claude answers
+for the rest of the run, so a model that is off costs no waiting. The setup page has it as a tick box under
+the model. Each decision records which one made it.
 
 **Simple: the rules (`JUDGE=rules`).** A title with a kids rating (`RULES_KIDS_RATINGS`: G, TV-Y, TV-Y7, TV-Y7-FV, TV-G) and
 a kids genre (`RULES_KIDS_GENRES`: Animation, Family, Children, Kids) is for kids. One with neither is not.
@@ -371,6 +379,7 @@ are refused, which keeps a web page elsewhere from reaching Curator through your
 | `ANTHROPIC_API_KEY` | none | required for `MODE=live` with `JUDGE=claude` |
 | `LLM_URL`, `LLM_MODEL`, `LLM_KEY` | none | `JUDGE=llm`: the OpenAI-compatible address (a free AI service or your own model), the model name, and a key if the service wants one |
 | `LLM_TIMEOUT` | `300` | seconds to wait for one answer from that model |
+| `LLM_FALLBACK` | `off` | `claude`: when that model doesn't answer, Claude does (needs `ANTHROPIC_API_KEY`; within `MONTHLY_BUDGET_USD`) |
 | `RULES_KIDS_RATINGS`, `RULES_KIDS_GENRES`, `RULES_MIDDLE` | `G,TV-Y,TV-Y7,TV-Y7-FV,TV-G`; `Animation,Family,Children,Kids`; `ask` | `JUDGE=rules` |
 | `AUDIENCE` | empty | what Claude is told about the children, e.g. `ages 3 and 6` |
 | `POLICY_FILE` | `/config/policy.txt` | your rules; a built-in default is used without it |

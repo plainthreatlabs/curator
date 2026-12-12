@@ -126,6 +126,13 @@ LLM_URL = ENV.get("LLM_URL", "").rstrip("/")
 LLM_MODEL = ENV.get("LLM_MODEL", "")
 LLM_KEY = ENV.get("LLM_KEY", "")
 LLM_TIMEOUT = int(ENV.get("LLM_TIMEOUT", "300"))       # seconds for one answer; local models can be slow
+# llm only: LLM_FALLBACK=claude puts a title the model didn't answer (down, busy, over its own limit, or no usable
+# answer) to Claude through the Anthropic API instead: CLAUDE_MODEL, ANTHROPIC_API_KEY and the same monthly budget.
+LLM_FALLBACK = ENV.get("LLM_FALLBACK", "").strip().lower()
+if LLM_FALLBACK not in ("", "off", "claude"):
+    sys.exit(f"LLM_FALLBACK={LLM_FALLBACK!r} isn't one of claude, off")
+FALLBACK = JUDGE == "llm" and LLM_FALLBACK == "claude"
+LLM_MISSES_MAX = 3      # misses in a row before Claude answers the rest of the run, so a dead model costs no waiting
 JUDGE_MODEL = {"claude": MODEL, "llm": LLM_MODEL or "llm", "rules": "rules"}[JUDGE]    # recorded with each decision
 WHO = {"claude": "Claude", "llm": "the model", "rules": "the rules"}[JUDGE]             # for the log and the pages
 # Rules: a title with one of RULES_KIDS_GENRES and one of RULES_KIDS_RATINGS is kids; with neither it is not.
@@ -142,6 +149,7 @@ if RULES_MIDDLE not in ("ask", "kids", "not-kids"):
 # model can't happen silently. Haiku 5.5's price is for prompts up to 100K tokens; ours are ~1K.
 # Another model runs only when both PRICE_IN_PER_MTOK and PRICE_OUT_PER_MTOK state its price.
 PRICES = {"claude-haiku-5-5": (0.10, 0.50)}
+STAND_IN_PRICE = PRICES.get(MODEL)      # Claude standing in for the model (LLM_FALLBACK), whatever the model costs
 # A model reached through LLM_URL counts as free unless the two prices are set.
 if ENV.get("PRICE_IN_PER_MTOK") and ENV.get("PRICE_OUT_PER_MTOK"):
     PRICES[JUDGE_MODEL] = (float(ENV["PRICE_IN_PER_MTOK"]), float(ENV["PRICE_OUT_PER_MTOK"]))
@@ -759,7 +767,7 @@ class Budget:
     can't be overshot by more than nothing. Kept in /data/usage.json, one entry per month."""
 
     def __init__(self):
-        if JUDGE == "claude" and MODEL not in PRICES:
+        if (JUDGE == "claude" or FALLBACK) and MODEL not in PRICES:
             sys.exit(f"CLAUDE_MODEL {MODEL!r} has no price in PRICES; refusing to run")
         self.price_in, self.price_out = PRICES.get(JUDGE_MODEL, (0.0, 0.0))
         self.usage = load("usage.json", {})
@@ -768,17 +776,26 @@ class Budget:
         self.calls = 0
         self.errors = 0
         self.stopped = None
+        self.misses = 0             # the model's misses in a row (LLM_FALLBACK)
+        self.fallback_spent = False
 
-    def cost(self, tin, tout):
-        return (tin * self.price_in + tout * self.price_out) / 1_000_000
+    def cost(self, tin, tout, stand_in=False):
+        """`stand_in`: Claude answered for the model (LLM_FALLBACK), so Claude's price applies."""
+        price_in, price_out = STAND_IN_PRICE if stand_in else (self.price_in, self.price_out)
+        return (tin * price_in + tout * price_out) / 1_000_000
 
-    def allow(self, est_input_tokens):
+    def allow(self, est_input_tokens, stand_in=False):
         if self.stopped:
             return False
-        worst = self.cost(est_input_tokens, MAX_TOKENS)
+        worst = self.cost(est_input_tokens, MAX_TOKENS, stand_in)
         if self.calls >= MAX_CALLS_PER_RUN:
             self.stopped = f"nightly limit of {MAX_CALLS_PER_RUN} titles reached"
-        elif self.m["usd"] + worst > MONTHLY_BUDGET_USD:
+        elif stand_in and self.m["usd"] + worst > MONTHLY_BUDGET_USD:
+            if not self.fallback_spent:     # only Claude standing in costs; the model itself carries on
+                log(f"  monthly budget of ${MONTHLY_BUDGET_USD:.2f} reached: Claude no longer stands in for the model")
+                self.fallback_spent = True
+            return False
+        elif worst and self.m["usd"] + worst > MONTHLY_BUDGET_USD:     # a free model is never stopped by it
             self.stopped = f"monthly budget of ${MONTHLY_BUDGET_USD:.2f} reached (${self.m['usd']:.4f} spent)"
         elif self.errors >= MAX_ERRORS_PER_RUN:
             self.stopped = f"{self.errors} API errors this run"
@@ -787,23 +804,23 @@ class Budget:
             return False
         return True
 
-    def record(self, usage):
+    def record(self, usage, stand_in=False):
         tin = (usage.input_tokens or 0) + (getattr(usage, "cache_creation_input_tokens", 0) or 0) \
             + (getattr(usage, "cache_read_input_tokens", 0) or 0)
-        self.add(tin, usage.output_tokens or 0)
+        self.add(tin, usage.output_tokens or 0, stand_in)
 
-    def add(self, tin, tout):
+    def add(self, tin, tout, stand_in=False):
         self.calls += 1
         self.m["calls"] += 1
         self.m["input_tokens"] += tin
         self.m["output_tokens"] += tout
-        self.m["usd"] = round(self.m["usd"] + self.cost(tin, tout), 6)
+        self.m["usd"] = round(self.m["usd"] + self.cost(tin, tout, stand_in), 6)
         save("usage.json", self.usage)
 
 
 def ask_claude(client, budget, facts, prompt=SYSTEM_PROMPT):
     est_input = (len(prompt) + len(json.dumps(facts, ensure_ascii=False))) // 3 + 50  # generous
-    if not budget.allow(est_input):
+    if not budget.allow(est_input, FALLBACK):
         return None
     try:
         resp = client.messages.parse(
@@ -821,7 +838,7 @@ def ask_claude(client, budget, facts, prompt=SYSTEM_PROMPT):
         budget.errors += 1
         log(f"  Claude unavailable for {facts['title']!r} ({type(e).__name__}); will retry next run")
         return None
-    budget.record(resp.usage)
+    budget.record(resp.usage, FALLBACK)
     if resp.stop_reason == "refusal":
         return VERDICT(verdict="not-kids", confidence="low", reason="Claude declined to judge this title; check it yourself.",
                        parent_note="", **({"min_age": 0} if AGE_GROUPS else {}))
@@ -906,7 +923,31 @@ def ask_llm(budget, facts, prompt=SYSTEM_PROMPT):
 
 
 def ask(client, budget, facts, prompt=SYSTEM_PROMPT):
-    return ask_llm(budget, facts, prompt) if JUDGE == "llm" else ask_claude(client, budget, facts, prompt)
+    """(verdict, the model that gave it), or (None, "") when there is no answer this run."""
+    if JUDGE != "llm":
+        v = ask_claude(client, budget, facts, prompt)
+        return v, MODEL if v is not None else ""
+    fallback = FALLBACK and not budget.fallback_spent     # once the budget is spent, the model carries on alone
+    owed = 0
+    if budget.misses < LLM_MISSES_MAX or not fallback:
+        errors = budget.errors
+        v = ask_llm(budget, facts, prompt)
+        if v is not None:
+            budget.misses = 0
+            return v, JUDGE_MODEL
+        if not fallback or budget.stopped:
+            return None, ""
+        owed, budget.errors = budget.errors - errors, errors    # Claude gets its turn first
+        budget.misses += 1
+        if budget.misses == LLM_MISSES_MAX:
+            log(f"  the model missed {LLM_MISSES_MAX} titles in a row; Claude answers for it for the rest of this run")
+    v = ask_claude(client, budget, facts, prompt)
+    if v is None:
+        if budget.fallback_spent:
+            budget.errors += owed   # Claude was out of budget, not failing: the model's miss counts after all
+        return None, ""
+    log(f"  Claude answered for the model: {facts['title']!r}")
+    return v, MODEL
 
 
 def rules_verdict(facts):
@@ -1138,7 +1179,10 @@ def run_once():
         raise RuntimeError("ANTHROPIC_API_KEY is not set")
     if MODE == "live" and JUDGE == "llm" and not (LLM_URL and LLM_MODEL):
         raise RuntimeError("JUDGE=llm needs LLM_URL and LLM_MODEL")
-    client = anthropic.Anthropic(api_key=ENV["ANTHROPIC_API_KEY"], max_retries=2) if MODE == "live" and JUDGE == "claude" else None
+    if MODE == "live" and FALLBACK and not ENV.get("ANTHROPIC_API_KEY"):
+        raise RuntimeError("LLM_FALLBACK=claude needs ANTHROPIC_API_KEY")
+    use_claude = MODE == "live" and (JUDGE == "claude" or FALLBACK)
+    client = anthropic.Anthropic(api_key=ENV["ANTHROPIC_API_KEY"], max_retries=2) if use_claude else None
     budget = Budget()
     arr_lists = {}   # Radarr/Sonarr lists the match check already read tonight
     if not ONLY:
@@ -1208,8 +1252,8 @@ def run_once():
                         preview.append(facts)
                         d = None
                     else:
-                        v = ask(client, budget, facts, prompt)
-                        d = None if v is None else {**v.model_dump(), "source": JUDGE_MODEL}
+                        v, source = ask(client, budget, facts, prompt)
+                        d = None if v is None else {**v.model_dump(), "source": source}
                     if d:
                         d.update(hash=h, title=facts["title"], year=facts["year"], library=lib,
                                  decided=dt.datetime.now(TZ).isoformat(timespec="seconds"))
@@ -1228,7 +1272,7 @@ def run_once():
                 forced_in = override == LABEL_FORCE_YES and bool(d) and d.get("verdict") != "kids"
                 unasked = "override_note" not in d or (AGE_GROUPS and "override_age" not in d) if forced_in else False
                 if forced_in and unasked and MODE == "live" and JUDGE != "rules":
-                    v = ask(client, budget, {**facts, "family_decision": "kids"}, prompt)
+                    v, _ = ask(client, budget, {**facts, "family_decision": "kids"}, prompt)
                     if v is not None:
                         d["override_note"] = v.parent_note
                         if AGE_GROUPS:
@@ -1788,6 +1832,8 @@ def set_live(choice):
         return "Claude decides here, and it has no API key yet. Add the key in Settings first, or pick another judge there."
     if mode == "live" and JUDGE == "llm" and not (LLM_URL and LLM_MODEL):
         return "A model decides here, and its address or name is missing. Fill them in in Settings first."
+    if mode == "live" and FALLBACK and not ENV.get("ANTHROPIC_API_KEY"):
+        return "Claude stands in when the model doesn't answer, and it has no API key yet. Add the key in Settings first."
     if not _run_lock.acquire(timeout=5):
         return "Curator is busy with a run. Try again when it has finished."
     try:
@@ -2066,7 +2112,9 @@ def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(
         else f"{NAME} kids library: nothing to decide this week"
     spend = (f"Claude usage this month: {usage['calls']} titles judged, ${usage['usd']:.2f} of the ${MONTHLY_BUDGET_USD:.2f} budget."
              if JUDGE == "claude" else "The rules decide; no model is used." if JUDGE == "rules"
-             else f"The model {LLM_MODEL} judged {usage['calls']} titles this month.")
+             else f"The model {LLM_MODEL} judged {usage['calls']} titles this month"
+             + (f", Claude standing in when it didn't answer: ${usage['usd']:.2f} of the ${MONTHLY_BUDGET_USD:.2f} budget."
+                if FALLBACK else "."))
     week = (f"This week {WHO} judged {len(recent)} new title{'s' if len(recent) != 1 else ''} "
             f"({n_kids} for kids, {len(recent) - n_kids} not). {to_kids} moved into the Kids libraries and "
             f"{len(moves) - to_kids} moved out. {kids_total} titles are in the Kids libraries in total.")
@@ -2174,7 +2222,8 @@ def main():
         log(f"who decides: the rules, no model (kids ratings {', '.join(sorted(RULES_KIDS_RATINGS))}; kids genres "
             f"{', '.join(sorted(RULES_KIDS_GENRES))}; in between: {RULES_MIDDLE})")
     else:
-        log("who decides: " + ("Claude" if JUDGE == "claude" else f"the model {LLM_MODEL or '(LLM_MODEL not set)'} at {LLM_URL or '(LLM_URL not set)'}"))
+        log("who decides: " + ("Claude" if JUDGE == "claude" else f"the model {LLM_MODEL or '(LLM_MODEL not set)'} at {LLM_URL or '(LLM_URL not set)'}"
+                                + (", Claude when it doesn't answer" if FALLBACK else "")))
         log("family rules: " + (f"from {POLICY_FILE}" if POLICY else f"built-in default (no {POLICY_FILE})"))
     if JUDGE != "claude" and LOGO_CHECK != "off":
         log("the logo check needs Claude and is skipped")
