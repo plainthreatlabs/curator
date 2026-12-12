@@ -14,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest import mock
 
 # A known environment, whatever the container was started with.
 for k in list(os.environ):
@@ -127,6 +128,18 @@ class Server(unittest.TestCase):
         curator.JUDGE = "llm"
         self.assertEqual(curator.facts_for(t, "movie", {})["keywords"], ["balloon"])
         self.assertEqual(asked, ["7"])
+
+    def test_plex_checks_note_only_for_an_env_setup(self):
+        """The note about the checks starting on preview is for a Plex .env setup from before 1.1.1. A setup made
+        on the page leaves out the checks that do nothing there, and must not be told to set them live."""
+        with mock.patch.multiple(curator, IS_PLEX=True, SAVED={}, ENV={"MATCH_FIX": "live"}):
+            self.assertIn("set them to live", curator.checks_note())
+        with mock.patch.multiple(curator, IS_PLEX=True, SAVED={"JUDGE": "rules"}, ENV={"JUDGE": "rules"}):
+            self.assertEqual(curator.checks_note(), "")
+        with mock.patch.multiple(curator, IS_PLEX=True, SAVED={}, ENV={"MATCH_FIX": "live", "LOGO_CHECK": "off"}):
+            self.assertEqual(curator.checks_note(), "")
+        with mock.patch.multiple(curator, IS_PLEX=False, SAVED={}, ENV={}):
+            self.assertEqual(curator.checks_note(), "")
 
 
 class Folders(unittest.TestCase):

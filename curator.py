@@ -2121,6 +2121,15 @@ def wait_until(when, nap=60, now=lambda: dt.datetime.now(TZ), sleep=time.sleep):
         sleep(min(left, nap))
 
 
+def checks_note():
+    """For a Plex install set up in .env before 1.1.1, when the two checks were live unless set. Not for one set up
+    on the page: it saves the checks it shows, and leaves out the ones that do nothing in that setup."""
+    if IS_PLEX and not SAVED and not ("MATCH_FIX" in ENV and "LOGO_CHECK" in ENV):
+        return ("note: since 1.1.1 the match and logo checks start on preview on Plex too, unless MATCH_FIX and "
+                "LOGO_CHECK are set; set them to live to keep fixing wrong matches and logos")
+    return ""
+
+
 def main():
     if not SERVER:
         if len(sys.argv) > 1:     # a one-off command can't wait for the setup page
@@ -2136,9 +2145,8 @@ def main():
             f"the same environment variables: {', '.join(sorted(SAVED))}")
     log(f"media server: {NAME}" + ("" if IS_PLEX else "; the leak sweep and Most Watched are Plex-only and are skipped"))
     log(f"match check: {MATCH_FIX}; logo check: {LOGO_CHECK}")
-    if IS_PLEX and not ("MATCH_FIX" in ENV and "LOGO_CHECK" in ENV):
-        log("note: since 1.1.1 the match and logo checks start on preview on Plex too, unless MATCH_FIX and "
-            "LOGO_CHECK are set; set them to live to keep fixing wrong matches and logos")
+    if note := checks_note():
+        log(note)
     if not IS_PLEX and any(g["kids_marker"] for g in GROUPS):
         log(f"note: a kids folder sits inside its main folder. {NAME} can't hide it from the main library the way "
             "Plex can, so kids titles will show in both; put the kids folders beside the main ones "
