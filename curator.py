@@ -1348,7 +1348,8 @@ def run_once():
             decisions.pop(k)
         save("decisions.json", decisions)
 
-    if not ONLY and client:   # last, so kids decisions get the night's Claude budget first
+    if not ONLY and client and JUDGE == "claude":   # last, so kids decisions get the night's Claude budget first;
+        # Claude standing in for a model (LLM_FALLBACK) judges titles only, as the startup log says
         try:
             check_logos(client, budget)
         except Exception as e:

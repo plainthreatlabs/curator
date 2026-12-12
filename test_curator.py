@@ -981,6 +981,19 @@ class TmdbLinks(unittest.TestCase):
         self.assertEqual(again["key-Pip"]["tmdb"], "900004")
         self.assertEqual(again["key-Pip"]["decided"], first["key-Pip"]["decided"])     # not judged again for it
 
+    def test_claude_standing_in_runs_no_logo_check(self):
+        """With a model deciding and Claude as its stand-in there is a Claude client, but the logo check stays
+        Claude-the-judge's only: the startup log says it is skipped, and it would be priced as the free model."""
+        c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", MODE="live", JUDGE="llm", LLM_URL="http://m/v1",
+                     LLM_MODEL="tiny", LLM_FALLBACK="claude", ANTHROPIC_API_KEY="sk-test", LOGO_CHECK="live",
+                     MATCH_FIX="off")
+        c.SERVER = LabelServer({"Kids Movies": [a_title("1", "Balloon Day")], "Movies": []})
+        logos = []
+        with mock.patch.object(c, "check_logos", side_effect=lambda *a: logos.append(1)), \
+                mock.patch.object(c, "ask", return_value=(None, "")):
+            c.run_once()
+        self.assertEqual(logos, [])
+
 
 def labels_of(c, name):
     return next([x for x in t["labels"] if x.startswith("age-")] for ts in c.SERVER.lib.values() for t in ts if t["title"] == name)
