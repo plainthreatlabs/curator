@@ -23,6 +23,8 @@ jobs:
         run: docker run --rm -v "$PWD":/src:ro -w /src curator:test python -B -m unittest test_demo
       - name: Lint (syntax and risky calls)
         run: docker run --rm -v "$PWD":/src:ro ghcr.io/astral-sh/ruff:0.17.6 check --no-cache /src
+      - name: ShellCheck
+        run: docker run --rm -v "$PWD":/mnt:ro -w /mnt koalaman/shellcheck:v0.12.0 .github/release-notes.sh
       - name: Secret scan
         run: docker run --rm -v "$PWD":/repo ghcr.io/gitleaks/gitleaks:v8.18.4 detect --source /repo --no-banner --redact
       - name: Network calls have a timeout

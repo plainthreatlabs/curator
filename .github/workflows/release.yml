@@ -1,4 +1,5 @@
-# Publishes the image to ghcr.io/plainthreatlabs/curator when a version tag (v1.2.3) is pushed.
+# Publishes the image to ghcr.io/plainthreatlabs/curator when a version tag (v1.2.3) is pushed,
+# then makes the release page from that version's section in CHANGELOG.md (.github/release-notes.sh).
 name: release
 
 on:
@@ -7,13 +8,18 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 jobs:
   image:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262          # v4
+      - name: Release notes are in CHANGELOG.md
+        # Checked first, so a tag without notes publishes nothing.
+        run: sh .github/release-notes.sh "${GITHUB_REF_NAME#v}" > /dev/null
       - name: Build and test before publishing
         run: |
           docker build -t curator:test .
@@ -41,3 +47,27 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  page:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262          # v4
+        with:
+          persist-credentials: false
+      - name: Make the release page from CHANGELOG.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          sh .github/release-notes.sh "$version" > "$RUNNER_TEMP/notes.md"
+          # Edit a page that already exists, so re-running the job is safe.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --title "Curator $version" --notes-file "$RUNNER_TEMP/notes.md"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "Curator $version" --notes-file "$RUNNER_TEMP/notes.md"
+          fi

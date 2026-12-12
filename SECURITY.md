@@ -24,11 +24,13 @@ tests also run on the developer's machine before each commit.
 |---|---|
 | Tests | The unit tests and the demo, run inside the built image |
 | Ruff | Syntax errors, undefined names, errors caught and dropped, and risky calls: shell commands, `eval`/`exec`, SQL built from strings, TLS checks switched off, unsafe XML, YAML or pickle; also wasted work, such as a list built only to take its first element (rules in `ruff.toml`) |
+| ShellCheck | Mistakes in the shell script that reads the release notes (`.github/release-notes.sh`) |
 | Gitleaks | Keys, tokens and passwords, in the whole history |
 | Timeouts | A network call without a timeout |
 | Compose | The example Compose file losing `no-new-privileges`, `cap_drop` or its memory limit, or an unpinned image (reviewed exceptions, with reasons, in `.composecheck`) |
 
-A release image is published only after the tests pass on the tagged commit (`.github/workflows/release.yml`).
+A release image is published only after the tests pass on the tagged commit, and only when `CHANGELOG.md` has notes
+for that version (`.github/workflows/release.yml`). The release page is then made from those notes.
 
 ## What is built in
 

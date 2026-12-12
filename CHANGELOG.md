@@ -1,0 +1,67 @@
+# Changelog
+
+What changed in each version of Curator. The release page on GitHub is made from the section for its tag
+(`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
+
+## 1.1.2
+
+The setup and Settings pages now show only the settings that do something in your setup. Upgrading is optional; nothing needs to be done by hand, and nothing you saved before is removed.
+
+**Changed**
+- With the Simple rules, the pages no longer offer parent tips, a TMDb key, the logo check or the limit on titles sent to Claude, none of which the rules use. The Simple rules also no longer look up TMDb keywords they don't read.
+- With your own model, the logo check and its limit are hidden (the logo check needs Claude). The page wording says "your model" instead of "Claude".
+- Without Radarr or Sonarr, the match check and the limits on moves and match fixes are hidden; they need one of them to do anything.
+- Tautulli, the leak sweep and the watch days stay Plex-only, as before.
+- A setting that is hidden is no longer saved when you skip a step, and a value sent for a hidden field is ignored.
+- On Plex, the start note asking you to set the match and logo checks to live now shows only for a setup made in `.env`, not for one made on the setup page.
+
+**Tests**
+- A new test tries every server, every choice of who decides, with and without Radarr/Sonarr, and fails if a setting shows where it does nothing. A new setting can't be added without saying where it works.
+
+**Docs**
+- The setup page guide says which settings show for which setup.
+
+## 1.1.1
+
+A security and safety update. Upgrading is recommended; nothing needs to be done by hand.
+
+**Security**
+- After you enter the setup or page code, the browser now keeps a long random token instead of the code itself, so the cookie can't be used to guess the code faster than the slowed-down code form allows.
+- Wrong page logins wait 2 seconds and are checked one at a time. A flood of logins is answered with "busy, try again" (503) instead of being checked.
+- A page password saved on the setup page is kept only as a salted hash. One saved by an earlier version is converted when Curator starts.
+- A page password set in the environment that is shorter than 10 characters is warned about in the log.
+
+**Changed**
+- The match check (`MATCH_FIX`) and the logo check (`LOGO_CHECK`) now start on preview on Plex too, as they already did on Jellyfin and Emby. If you installed without the setup page and want them to keep fixing things, set both to `live`. Curator says so in its log at start.
+- An empty Most Watched list removes only a collection Curator made, never one of yours with the same name.
+
+**Docs**
+- The README says up front that Curator starts in preview, runs free with the Simple rules, and stops Claude at a monthly budget. It also says where it has been tested.
+- New pictures for the Who decides step and the Settings page.
+
+## 1.1.0
+
+Tidier pages
+
+- Every page has one row of links under its title: To decide, Age groups, Tools, Settings. The setup steps are links too.
+- The summary step has a Change link beside each answer.
+- The page password is now at least 10 characters and typed twice. It stays optional; without one, the page asks for a code from the log.
+- A refused click shows its reason in the title's card instead of a pop-up, and the cursor moves on to the next title.
+- Preview notes are grey and errors red; the code page says where to find the log.
+- Plainer wording throughout, and new pictures in the guides.
+
+Upgrade: pull the new image and restart. Settings and decisions are kept.
+
+## 1.0.0
+
+The first release. Curator keeps a separate Kids library on Plex, Jellyfin or Emby: each night it decides which movies and shows suit your children, moves them into or out of the Kids folders through Radarr and Sonarr, and leaves the uncertain ones for you on a small web page.
+
+- Claude decides, following rules you write in plain language. It also runs with a model on your own machine, or with no model at all.
+- A setup page walks you through the first start; no settings file to edit.
+- Optional: parent tips for kids titles with a scary or sad moment, Most Watched collections from Tautulli, age groups, and a weekly summary email.
+
+Try it first without installing anything: the demo in the README ("Look before you install") shows every page with made-up titles.
+
+Install: Docker Desktop (Windows or Mac), Linux, a NAS (Synology, QNAP) or Unraid. Start with the README.
+
+Image: `ghcr.io/plainthreatlabs/curator:1.0.0` (also `:1.0` and `:latest`), for Intel/AMD and 64-bit ARM.
