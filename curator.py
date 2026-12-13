@@ -54,7 +54,7 @@ import updates         # the daily update check and the Updates page
 from mediaserver import http_json
 from pagekit import esc
 
-VERSION = "1.3.0"      # the release this is; the release workflow refuses a tag that doesn't match it
+VERSION = "1.4.0"      # the release this is; the release workflow refuses a tag that doesn't match it
 
 # ---------------------------------------------------------------- settings
 
@@ -1501,13 +1501,13 @@ def apply_now(key, d, label, found):
 
 
 PAGE_CSS = """
-.intro{color:#4a4a45;max-width:620px;margin:0 0 24px}
+.intro{color:#454e57;max-width:620px;margin:0 0 24px}
 .card{transition:opacity .3s}.card.gone{opacity:0}
-.tip{margin-top:6px;font-size:14px;color:#4a4a45}
-.ctitle a{text-decoration:underline;text-decoration-color:#b9b6ad;text-underline-offset:3px}
+.tip{margin-top:6px;font-size:14px;color:#454e57}
+.ctitle a{text-decoration:underline;text-decoration-color:#9aa6b1;text-underline-offset:3px}
 .cact form[action=decide]{flex:1}.cact form[action=decide] button{width:100%}
 .cact button{min-height:44px}
-.cerr{color:#b3321d;font-size:14px;margin-top:8px}
+.cerr{color:#bf3a1f;font-size:14px;margin-top:8px}
 """
 
 # A decided card fades out; focus moves to the next card's first button (or the count, when none is left), so a
@@ -1589,7 +1589,7 @@ def render_page(problem=""):
 # ---- the Age groups page (/ages): every kids title under its group, with a way to move it to another one
 
 AGES_CSS = """
-.intro{color:#4a4a45;max-width:620px;margin:0 0 24px}
+.intro{color:#454e57;max-width:620px;margin:0 0 24px}
 .cact form{display:flex;gap:8px}.cact select,.cact button{min-height:44px}
 """
 
@@ -1747,15 +1747,15 @@ SETTINGS = firstrun.Flow(lambda: firstrun.Wizard.reopen(DATA, MODEL, ENV), setti
 # the nightly run never overlap; the nightly limits and the monthly budget apply to it as to any run.
 
 TOOLS_CSS = """
-.intro{color:#4a4a45;max-width:640px;margin:0 0 24px}
+.intro{color:#454e57;max-width:640px;margin:0 0 24px}
 .cact form{display:flex;gap:8px;flex-wrap:wrap;width:100%}.cact button{min-height:44px}
-.cact input[type=text]{font:inherit;flex:1;min-width:180px;padding:9px 11px;border:1px solid #cfccc3;border-radius:6px}
+.cact input[type=text]{font:inherit;flex:1;min-width:180px;padding:9px 11px;border:1px solid #cbd2d8;border-radius:4px}
 .pick{display:flex;flex-direction:column;gap:8px;margin:0 0 12px;width:100%}
-.pick label{border:1px solid #cfccc3;border-radius:6px;padding:9px 14px;cursor:pointer;background:#fff}
+.pick label{border:1px solid #cbd2d8;border-radius:4px;padding:9px 14px;cursor:pointer;background:#fff}
 .pick input{margin-right:8px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 button[disabled]{opacity:.5;cursor:default}
-pre.log{background:#fff;border:1px solid #e4e2dc;border-radius:8px;padding:14px 16px;margin:0 0 20px;overflow-x:auto;
+pre.log{background:#fff;border:0;border-radius:6px;padding:14px 16px;margin:0 0 20px;overflow-x:auto;
   white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;max-height:520px;overflow-y:auto}
 """
 
@@ -1915,7 +1915,8 @@ def render_tools(problem=""):
     elif _job["ended"]:
         h.append(pk.banner(f'{esc(_job["what"])} finished at {_clock(_job["ended"])}. The log below says what it did.', "ok"))
     status = load("status.json", {})
-    h.append(pk.tiles([("Mode", {"preview": "Preview", "labels": "Live", "moves": "Live with moves"}[live_now()],
+    # first in the body, so the page shows the figures as lights in its top panel
+    h.insert(0, pk.tiles([("Mode", {"preview": "Preview", "labels": "Live", "moves": "Live with moves"}[live_now()],
                         pk.INK if MODE == "live" else pk.AMBER),
                        ("Last full run", esc(pk.when(status.get("last_success")) or "not yet"),
                         pk.INK if status.get("last_run_ok", 1) else pk.AMBER),

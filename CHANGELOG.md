@@ -3,6 +3,27 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.4.0
+
+A new look for Curator's pages. Upgrading is optional; nothing needs to be done by hand, and nothing about how
+Curator works has changed.
+
+**Changed**
+- Each page opens with a dark panel holding the title, the row of links and, on **Tools**, the mode, the last
+  run and how many titles wait for you, shown as small status lights. A light that needs you (preview mode, or a
+  run that went wrong) blinks a few times when the page opens, then stays lit; it doesn't blink on a device set to
+  reduce motion, or while the page reloads itself during a run.
+- The rest of the page is a cool grey with white panels, and headings use a condensed label face. The fonts are
+  ones your device already has, so nothing is downloaded.
+- The weekly email keeps its plain layout, in the new colours.
+
+**Tests**
+- The menu and figures that open a page move into the top panel and nothing else does, a mail's figures stay a
+  plain strip, the fonts fit inside a style attribute, and a page that reloads itself doesn't blink.
+
+**Docs**
+- The screenshots in the README and the guides show the new look.
+
 ## 1.3.0
 
 Claude can be reached through a gateway of your own, and a free service or a model of your own can have

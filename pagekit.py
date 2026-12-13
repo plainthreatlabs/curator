@@ -25,10 +25,16 @@ from email.message import EmailMessage
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-FONT = "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Helvetica,Arial,sans-serif"
-GREEN, RED, BLUE, AMBER, GREY, INK = "#2b7a4b", "#b3321d", "#2456a6", "#a05f08", "#6b6a64", "#1c1c1a"
-MUTED = "#6b6a64"
-LINE = "#e4e2dc"
+# The look: a page's top is a dark front panel holding the title, the menu and any figures (shown as status
+# lights); the rest is a cool steel-grey sheet. The fonts are ones devices already have, so nothing is downloaded:
+# LABEL is a DIN-style face for headings and figures, FONT a readable face for the text.
+FONT = "Seravek,'Gill Sans Nova',Ubuntu,Calibri,'DejaVu Sans','Segoe UI',Roboto,sans-serif"
+LABEL = ("Bahnschrift,'DIN Alternate','DIN 2014','Barlow Semi Condensed','Roboto Condensed',sans-serif-condensed,"
+         "'Arial Narrow',sans-serif")   # single quotes inside: both go into style="..." attributes
+GREEN, RED, BLUE, AMBER, GREY, INK = "#1b7342", "#bf3a1f", "#1a5dc4", "#9c5a00", "#5a646e", "#1f262d"
+MUTED = "#5a646e"
+LINE = "#cbd2d8"
+PANEL, PLATE = "#e8ebed", "#1a2026"   # page background; the panel at the top
 HTML = "text/html; charset=utf-8"
 
 _ENV = {k: v.replace("﻿", "").strip() for k, v in os.environ.items()}
@@ -64,10 +70,18 @@ def _tile_open(it):
     return f'<div style="{pad}">'
 
 
+def _light(it):
+    """How a figure shows as a status light on a page's top panel: unlit at zero, blinking when red or amber."""
+    if str(it[1]).strip() == "0":
+        return " data-off"
+    return " data-alert" if it[2] in (RED, AMBER) else ""
+
+
 def tiles(items):
-    """A row of figures: [(label, number, colour[, "#section"]), ...]. A 4th value links the figure to that section. One bordered strip, label over number."""
+    """A row of figures: [(label, number, colour[, "#section"]), ...]. A 4th value links the figure to that section. One bordered strip, label over number.
+    In a mail it stays a strip; when it opens a page's body (after the menu), page() shows it as status lights on the top panel."""
     n = max(len(items), 1)
-    cells = "".join(f'<td style="width:{100 // n}%;padding:0;{"border-left:1px solid " + LINE + ";" if i else ""}vertical-align:top">'
+    cells = "".join(f'<td{_light(it)} style="--c:{esc("#e9edf0" if it[2] == INK else it[2])};width:{100 // n}%;padding:0;{"border-left:1px solid " + LINE + ";" if i else ""}vertical-align:top">'
                     + _tile_open(it) + f'<div style="font-size:13.5px;color:{MUTED};line-height:1.3">{esc(it[0])}</div>'
                     f'<div style="font-size:26px;font-weight:600;line-height:1.2;margin-top:3px;color:{it[2]}">{it[1]}</div>'
                     + ("</a>" if len(it) > 3 else "</div>") + "</td>" for i, it in enumerate(items))
@@ -81,7 +95,7 @@ def section(title, colour=INK, n=None, anchor=""):
     dot = _dot(colour) if colour != INK else ""
     extra = f' <span style="color:{MUTED};font-weight:400">{n}</span>' if n is not None else ""
     ident = f' id="{anchor}"' if anchor else ""
-    return (f'<h2{ident} style="scroll-margin-top:12px;font-size:16px;font-weight:600;margin:32px 0 10px;color:{INK};line-height:1.3">'
+    return (f'<h2{ident} style="scroll-margin-top:12px;font-family:{LABEL};font-size:18px;font-weight:600;margin:32px 0 10px;color:{INK};line-height:1.3">'
             f'{dot}{title}{extra}</h2>')
 
 
@@ -104,7 +118,7 @@ def banner(text, kind="warn"):
     """A highlighted notice: kind 'warn' (amber: needs action soon), 'error' (red), 'ok' (green) or 'info' (grey:
     a lasting state such as a preview mode, which isn't a problem and so shouldn't look like one)."""
     style = {"warn": "background:#fbf3e2;border:1px solid #ecd9ad;",
-             "info": f"background:#efeee9;border:1px solid {LINE};",
+             "info": f"background:#e3e7ea;border:1px solid {LINE};",
              "ok": "background:#eaf4ea;border:1px solid #c3dfc6;"}.get(kind, "background:#fbeae6;border:1px solid #efc3b9;")
     return f'<div style="{style}padding:10px 14px;border-radius:6px;margin:12px 0;line-height:1.5">{text}</div>'
 
@@ -215,8 +229,10 @@ def email_html(title, sub, body, button_to=None):
     top = (f'<div style="margin:0 0 20px">{button(*button_to)}{note("Opens on the home network only.")}</div>'
            if button_to else "")
     body = re.sub(r'<a class="tl"[^>]*>(.*?)</a>', r"\1", body, flags=re.S)   # tile links point into the page: dead in a mail
+    # the status-light hints are for pages; a mail client that doesn't know a custom property may drop the whole style
+    body = re.sub(r' data-(?:off|alert)(?=[ >])', "", re.sub(r'style="--c:[^;"]*;', 'style="', body))
     return (f'<div style="font-family:{FONT};color:{INK};font-size:14.5px;line-height:1.5;max-width:620px;margin:0 auto">'
-            f'<h2 style="margin:0 0 2px;font-size:21px;font-weight:650;letter-spacing:-.01em">{esc(title)}</h2>'
+            f'<h2 style="margin:0 0 2px;font-family:{LABEL};font-size:22px;font-weight:600">{esc(title)}</h2>'
             f'<div style="color:{MUTED};font-size:13px;margin-bottom:16px">{esc(sub)}</div>{top}{body}</div>')
 
 
@@ -245,85 +261,106 @@ def send_email(subject, text, html, test=False):
 
 PAGE_CSS = f"""
 *{{box-sizing:border-box}}
-body{{font-family:{FONT};color:{INK};background:#f4f3ef;margin:0;font-size:15px;line-height:1.55;
+body{{font-family:{FONT};color:{INK};background:{PANEL};margin:0;font-size:15.5px;line-height:1.55;
   -webkit-text-size-adjust:100%;font-variant-numeric:tabular-nums}}
-main{{max-width:900px;margin:0 auto;padding:40px 28px 56px}}
-.head{{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:12px 24px;
-  margin-bottom:28px;padding-bottom:18px;border-bottom:1px solid {LINE}}}
+main{{max-width:900px;margin:0 auto;padding:28px 28px 56px}}
+.plate{{background:{PLATE};color:#e9edf0;border-bottom:3px solid #0e1216}}
+.plate .in{{max-width:900px;margin:0 auto;padding:28px 28px 22px}}
+.head{{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:12px 24px}}
 .head form{{margin:0}}
-h1{{margin:0;font-size:26px;font-weight:650;letter-spacing:-.02em;line-height:1.2}}
-.sub{{color:{MUTED};font-size:14px;margin-top:4px}}.sub a{{color:inherit}}
-a{{color:{BLUE}}}
+h1{{margin:0;font-family:{LABEL};font-size:24px;font-weight:600;line-height:1.15}}
+.sub{{color:#9aa6b1;font-size:14px;margin-top:3px}}.plate a{{color:#e9edf0}}
+.plate button,.plate a.btn{{background:transparent;color:#e9edf0;border-color:#4a5560}}
+.plate button:not([class]):hover,.plate a.btn:hover{{background:#27303a}}
+.plate button.primary{{background:#e9edf0;color:{PLATE};border-color:#e9edf0}}.plate button.primary:hover{{background:#fff}}
+.plate :focus-visible{{outline-color:#9cc0ff!important}}
+.plate table.tiles,.plate table.tiles tbody{{display:block;background:transparent!important;border:0!important;margin:20px 0 0!important}}
+.plate table.tiles tr{{display:flex;flex-wrap:wrap;gap:10px}}
+.plate table.tiles td{{display:block;flex:1 1 120px;width:auto!important;background:#11161b;border:1px solid #2c353e!important;border-radius:4px}}
+.plate table.tiles td>*{{display:flex!important;flex-direction:column-reverse;position:relative;padding:10px 12px 10px 34px!important}}
+.plate table.tiles td>*::before{{content:"";position:absolute;left:13px;top:calc(50% - 6px);width:11px;height:11px;border-radius:50%;
+  background:var(--c);box-shadow:0 0 0 2px #0b0f12,0 0 12px 2px var(--c)}}
+.plate table.tiles td[data-off]>*::before{{background:#3a444e;box-shadow:0 0 0 2px #0b0f12}}
+.plate table.tiles td[data-alert]>*::before{{animation:blink 1.1s ease-in-out 3}}
+.plate table.tiles td>* div{{color:#9aa6b1!important;font-size:13px!important;margin:0!important}}
+.plate table.tiles td>* div:last-child{{color:#e9edf0!important;font-family:{LABEL};font-size:24px!important;line-height:1.1!important}}
+@keyframes blink{{50%{{opacity:.25;box-shadow:0 0 0 2px #0b0f12}}}}
+a{{color:{BLUE};text-underline-offset:2px}}
 h2,h3{{text-wrap:balance}}
-code{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:#ebe9e3;
-  border-radius:4px;padding:1px 5px}}
+code{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.88em;background:#e1e5e8;
+  border-radius:3px;padding:1px 5px}}
 pre{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}}
 table{{border-collapse:collapse;width:100%;margin:4px 0 18px}}
+main table.tiles{{background:#fff!important;border:0!important;border-radius:6px!important}}
+main table.tiles td>* div:last-child{{font-family:{LABEL}}}
 th{{text-align:left;font-size:12px;font-weight:600;color:{MUTED};padding:6px 10px;border-bottom:1px solid {LINE}}}
-table:not(.tiles) td{{text-align:left;padding:10px;border-bottom:1px solid #eeece6;vertical-align:top;
+table:not(.tiles) td{{text-align:left;padding:10px;border-bottom:1px solid #e3e7ea;vertical-align:top;
   overflow-wrap:anywhere}}
 table:not(.tiles) tr:last-child td{{border-bottom:0}}
 td.c{{width:32px}}
-button{{font:inherit;font-size:14px;font-weight:500;border-radius:6px;padding:8px 14px;cursor:pointer;
-  border:1px solid #cfccc3;background:#fff;color:{INK}}}
-button:not([class]):hover{{background:#f4f3ef}}
-button.primary{{background:{INK};color:#fff;border-color:{INK};font-weight:600}}button.primary:hover{{background:#3a3a36}}
-button:focus-visible,a:focus-visible,summary:focus-visible{{outline:2px solid {BLUE};outline-offset:2px}}
+button{{font:inherit;font-size:14.5px;font-weight:600;border-radius:4px;padding:8px 14px;cursor:pointer;
+  border:1px solid {LINE};background:#fff;color:{INK}}}
+button:not([class]):hover{{border-color:{MUTED}}}
+button.primary{{background:{INK};color:#fff;border-color:{INK}}}button.primary:hover{{background:#36404a}}
+button:focus-visible,a:focus-visible,summary:focus-visible{{outline:3px solid {BLUE};outline-offset:2px}}
 input[type=checkbox]{{width:18px;height:18px;margin:2px 0 0;accent-color:{INK}}}
 summary{{cursor:pointer;color:{MUTED};font-weight:500}}details{{margin:10px 0}}
 ul,ol{{padding-left:20px}}
 .small{{font-size:13px;color:{MUTED}}}
-.cards{{background:#fff;border:1px solid {LINE};border-radius:8px;margin:0 0 20px}}
-.card{{padding:14px 18px;border-top:1px solid #eeece6}}.card:first-child{{border-top:0}}
+.cards{{background:#fff;border-radius:6px;margin:0 0 20px;overflow:hidden}}
+.card{{padding:14px 18px 14px 20px;border-top:1px solid #e3e7ea}}.card:first-child{{border-top:0}}
 .chead{{display:flex;gap:12px;align-items:flex-start}}
 .chead input[type=checkbox]{{width:22px;height:22px;margin:1px 0 0;flex:none}}
-.ctitle{{font-size:15.5px;font-weight:600;line-height:1.35;overflow-wrap:anywhere}}
+.ctitle{{font-size:16.5px;font-weight:600;line-height:1.3;overflow-wrap:anywhere}}
 .ctitle a{{color:{INK};text-decoration:none}}.ctitle a:hover{{text-decoration:underline}}
-.cgroup{{font-size:13.5px;color:{MUTED};margin-top:1px}}
+.cgroup{{font-size:14px;color:{MUTED};margin-top:1px}}
 .cbadges{{margin-top:4px}}
-.facts{{display:flex;flex-wrap:wrap;gap:6px 36px;margin:10px 0 0}}
+.facts{{display:flex;flex-wrap:wrap;gap:6px 32px;margin:10px 0 0}}
 .facts>div{{min-width:0}}
 .facts .lab{{display:block;font-size:13px;color:{MUTED}}}
-.facts .val{{display:block;font-size:14.5px;overflow-wrap:anywhere}}
+.facts .val{{display:block;font-size:15px;overflow-wrap:anywhere}}
 .facts .val.new{{color:{GREEN};font-weight:600}}
-.cnotes{{margin-top:10px;font-size:14.5px;line-height:1.55}}
-.cnote{{font-size:14px;color:#4a4a45;margin-top:4px}}
+.cnotes{{margin-top:10px;font-size:15px;line-height:1.55;max-width:70ch}}
+.cnote{{font-size:14px;color:#454e57;margin-top:4px}}
 .chg{{display:inline-block;margin-top:8px;font-size:14px}}
 .cact{{margin-top:12px;display:flex;gap:8px;flex-wrap:wrap}}.cact form{{margin:0}}
 .cact button{{padding:9px 16px}}
 .bar{{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0 20px}}
 .bar button{{padding:10px 18px;font-size:15px}}
-.nav{{display:flex;flex-wrap:wrap;gap:4px;margin:-14px 0 26px}}
-.nav a{{padding:6px 12px;border-radius:6px;color:{INK};text-decoration:none;font-size:14px;font-weight:500}}
-.nav a:hover{{background:#ebe9e3}}.nav a[aria-current]{{background:{INK};color:#fff}}
+.nav{{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 20px}}
+.nav a{{padding:6px 12px;border-radius:4px;color:{INK};text-decoration:none;font-size:14.5px;font-weight:500}}
+.nav a:hover{{background:#dde2e6}}.nav a[aria-current]{{background:{INK};color:#fff}}
+.plate .nav{{margin:20px 0 0}}.plate .nav+.nav{{margin-top:8px}}
+.plate .nav a{{color:#c5ced6}}.plate .nav a:hover{{background:#27303a;color:#fff}}
+.plate .nav a[aria-current]{{background:#e9edf0;color:{PLATE};font-weight:600}}
 .hint{{color:{MUTED};font-size:13px;line-height:1.5;max-width:70ch;margin-top:4px}}
 details.hint{{margin:2px 0 0}}details.hint summary{{font-size:13px}}details.hint[open] summary{{margin-bottom:2px}}
 .flabel,legend{{display:block;font-weight:600;font-size:13.5px;color:{INK};padding:0;margin:14px 0 4px}}
 .flabel .n,legend .n{{color:{MUTED};font-weight:400}}
 fieldset{{border:0;padding:0;margin:0;min-width:0}}
 input:not([type]),input[type=text],input[type=password],input[type=number],input[type=date],input[type=url],
-input[type=email],textarea,select{{font:inherit;padding:8px 10px;border:1px solid #cfccc3;border-radius:6px;
+input[type=email],textarea,select{{font:inherit;padding:8px 10px;border:1px solid {LINE};border-radius:4px;
   background:#fff;color:{INK};max-width:100%}}
 input[type=radio]{{width:18px;height:18px;margin:2px 0 0;accent-color:{INK}}}
-input:focus-visible,select:focus-visible,textarea:focus-visible{{outline:2px solid {BLUE};outline-offset:2px}}
-a.btn{{display:inline-block;font-size:14px;font-weight:500;border-radius:6px;border:1px solid #cfccc3;background:#fff;
-  color:{INK};text-decoration:none;padding:8px 14px;line-height:1.4}}a.btn:hover{{background:#f4f3ef}}
+input:focus-visible,select:focus-visible,textarea:focus-visible{{outline:3px solid {BLUE};outline-offset:2px}}
+a.btn{{display:inline-block;font-size:14.5px;font-weight:600;border-radius:4px;border:1px solid {LINE};background:#fff;
+  color:{INK};text-decoration:none;padding:8px 14px;line-height:1.4}}a.btn:hover{{border-color:{MUTED}}}
 button.danger{{color:{RED}}}button.danger:hover{{background:#fbeae6}}
 @media (max-width:640px){{
-  body{{background:#fff;font-size:15.5px}}
   main{{padding:20px 16px 40px}}
-  h1{{font-size:22px}}
-  .head{{align-items:flex-start}}
-  .cards{{border-left:0;border-right:0;border-radius:0;margin-left:-16px;margin-right:-16px}}
-  .card{{padding:14px 16px}}
+  .plate .in{{padding:20px 16px 18px}}
+  h1{{font-size:21px}}
+  .plate table.tiles td{{flex-basis:40%}}
+  .cards{{border-radius:0;margin-left:-16px;margin-right:-16px}}
+  .card{{padding:14px 16px 14px 18px}}
   .facts{{flex-direction:column;gap:6px}}
   .cact,.cact form{{width:100%}}.cact button{{width:100%;padding:12px 16px}}
   .bar{{flex-direction:column;align-items:stretch}}.bar button{{width:100%;padding:12px 16px}}
-  table.tiles,table.tiles tbody{{display:block}}
-  table.tiles tr{{display:flex;flex-wrap:wrap}}
-  table.tiles td{{flex:1 1 45%;border-left:0!important;border-top:1px solid {LINE}}}
-  table.tiles td:nth-child(-n+2){{border-top:0}}
-  table.tiles td:nth-child(even){{border-left:1px solid {LINE}!important}}
+  main table.tiles,main table.tiles tbody{{display:block}}
+  main table.tiles tr{{display:flex;flex-wrap:wrap}}
+  main table.tiles td{{flex:1 1 45%;border-left:0!important;border-top:1px solid {LINE}}}
+  main table.tiles td:nth-child(-n+2){{border-top:0}}
+  main table.tiles td:nth-child(even){{border-left:1px solid {LINE}!important}}
   table.stack thead{{display:none}}
   table.stack,table.stack tbody,table.stack tr,table.stack td{{display:block;width:auto!important}}
   table.stack tr{{position:relative;padding:12px 0;border-bottom:1px solid {LINE}}}
@@ -334,16 +371,32 @@ button.danger{{color:{RED}}}button.danger:hover{{background:#fbeae6}}
   table.stack td.c{{position:absolute;left:0;top:12px}}
   table.stack td.c~td{{padding-left:30px!important}}
 }}
+@media (prefers-reduced-motion:reduce){{.plate table.tiles td>*::before{{animation:none!important}}}}
 """
 
 
+# a page that reloads itself would blink on every reload; !important beats the more specific td[data-alert] rule
+NO_BLINK = ".plate table.tiles td>*::before{animation:none!important}"
+
+
 def page(title, body, sub="", action="", css="", js="", refresh=None, width=900):
-    """A full page: title and subtitle on the left, `action` (e.g. a button) on the right, then body."""
+    """A full page. The top panel holds the title and subtitle, `action` (e.g. a button) on the right, and what
+    the body opens with: the menu (pk.nav) and then the figures (pk.tiles), which show there as status lights."""
+    navs, lights = "", ""
+    while m := re.match(r'\s*(<nav class="nav[ "].*?</nav>|<table class="tiles".*?</table>)', body, re.S):
+        if m.group(1).startswith("<nav"):
+            navs += m.group(1)
+        elif not lights:
+            lights = m.group(1)
+        else:
+            break
+        body = body[m.end():]
     return ('<!doctype html><html lang="en"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             + (f'<meta http-equiv="refresh" content="{refresh}">' if refresh else "")
-            + f'<title>{esc(title)}</title><style>{PAGE_CSS}main{{max-width:{width}px}}{css}</style></head><body><main>'
-            f'<div class="head"><div><h1>{esc(title)}</h1><div class="sub">{sub}</div></div>{action}</div>'
+            + f'<title>{esc(title)}</title><style>{PAGE_CSS}main,.plate .in{{max-width:{width}px}}{NO_BLINK if refresh else ""}{css}</style></head><body>'
+            f'<header class="plate"><div class="in"><div class="head"><div><h1>{esc(title)}</h1><div class="sub">{sub}</div></div>'
+            f'{action}</div>{lights}{navs}</div></header><main>'
             f'{body}</main>' + (f'<script>{js}</script>' if js else "") + '</body></html>')
 
 

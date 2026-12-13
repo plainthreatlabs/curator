@@ -163,6 +163,7 @@ LOGO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width
         '<circle cx="32" cy="32" r="17" fill="none" stroke="#f7f5ef" stroke-width="7" stroke-linecap="round" '
         'stroke-dasharray="76 30.8" transform="rotate(52 32 32)"/><circle cx="35" cy="32" r="5.5" fill="#f2a93b"/></svg>')
 BRAND_CSS = ('h1::before{content:"";display:inline-block;width:1.3em;height:1.3em;margin-right:.42em;vertical-align:-.3em;'
+             'border-radius:22%;box-shadow:0 0 0 1px #4a5560;'   # a ring: the dark mark sits on the dark top panel
              f'background:url("data:image/svg+xml,{urllib.parse.quote(LOGO)}") center/contain no-repeat}}')
 ICON_HEADERS = {"Cache-Control": "public, max-age=86400"}
 
@@ -758,27 +759,27 @@ UNWRITABLE = ("Curator's data folder isn't writable by the user Curator runs as.
 # ---------------------------------------------------------------- the pages
 
 CSS = """
-form.s{background:#fff;border:1px solid #e4e2dc;border-radius:8px;padding:20px 22px;margin:0 0 20px}
+form.s{background:#fff;border-radius:6px;padding:20px 22px;margin:0 0 20px}
 .f{display:block;margin:0 0 16px}.f>span{display:block;font-weight:600;margin-bottom:4px}
-.f input[type=text],.f input[type=password],.f select{font:inherit;width:100%;padding:9px 11px;border:1px solid #cfccc3;
+.f input[type=text],.f input[type=password],.f select{font:inherit;width:100%;padding:9px 11px;border:1px solid #cbd2d8;
   border-radius:6px;background:#fff;color:inherit}
-.f small,.hint{display:block;color:#6b6a64;font-size:13.5px;margin-top:4px;line-height:1.5}
+.f small,.hint{display:block;color:#5a646e;font-size:13.5px;margin-top:4px;line-height:1.5}
 .pick{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px}
-.pick label{border:1px solid #cfccc3;border-radius:6px;padding:9px 14px;cursor:pointer;background:#fff;font-weight:500}
+.pick label{border:1px solid #cbd2d8;border-radius:6px;padding:9px 14px;cursor:pointer;background:#fff;font-weight:500}
 .pick input{margin-right:6px}
 .f.t>span{display:inline;font-weight:500}.f.t input{margin-right:6px}
 .f input[type=text][list]{appearance:none}
-h3.g{font-size:15px;margin:22px 0 12px;padding-top:16px;border-top:1px solid #eeece6}
+h3.g{font-size:15px;margin:22px 0 12px;padding-top:16px;border-top:1px solid #e3e7ea}
 .nav.steps{margin:0 0 8px;gap:2px}.nav.steps a,.nav.steps span{font-size:13.5px;padding:5px 10px}
-.nav.steps span{color:#6b6a64}.nav.steps a[aria-current]{background:#ebe9e3;color:#1c1c1a;font-weight:600}
+.nav.steps span{color:#5a646e}.plate .nav.steps span{color:#7d8893}.plate .nav.steps{margin:16px 0 0}
 .hint.lead{margin:0 0 16px}ul.sum+.hint.lead{margin-top:14px}.hint+.go{margin-top:16px}
-.f>span .n{color:#6b6a64;font-weight:400}form.s legend{font-size:inherit;margin:0 0 4px}
+.f>span .n{color:#5a646e;font-weight:400}form.s legend{font-size:inherit;margin:0 0 4px}
 .go{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:4px}
 .go button{padding:10px 18px;font-size:15px}
-ul.sum{list-style:none;padding:0;margin:0}ul.sum li{padding:8px 0;border-top:1px solid #eeece6;display:flex;justify-content:space-between;gap:12px;
+ul.sum{list-style:none;padding:0;margin:0}ul.sum li{padding:8px 0;border-top:1px solid #e3e7ea;display:flex;justify-content:space-between;gap:12px;
   align-items:baseline}ul.sum li>div{min-width:0;overflow-wrap:anywhere}ul.sum a{font-size:14px;flex:none;color:inherit}
-ul.sum li:first-child{border-top:0}ul.sum span{color:#6b6a64;display:block;font-size:13px}
-h3{font-size:15px;margin:26px 0 2px;padding-top:14px;border-top:1px solid #eeece6}
+ul.sum li:first-child{border-top:0}ul.sum span{color:#5a646e;display:block;font-size:13px}
+h3{font-size:15px;margin:26px 0 2px;padding-top:14px;border-top:1px solid #e3e7ea}
 .dg{text-align:right;font-size:13.5px;margin:-8px 0 8px}a.doc{color:inherit;white-space:nowrap}
 div.k{margin:0 0 6px}
 """ + BRAND_CSS

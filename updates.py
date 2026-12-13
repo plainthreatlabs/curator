@@ -112,7 +112,7 @@ def safe_back(path):
 PAGE_CSS = """
 .notes h3{font-size:15px;margin:14px 0 4px}.notes p{margin:8px 0}.notes ul{margin:6px 0 10px}.notes li{margin:3px 0}
 .cact form{margin:0}
-pre.cmd{background:#fff;border:1px solid #e4e2dc;border-radius:6px;padding:10px 12px;margin:8px 0 0;overflow-x:auto}
+pre.cmd{background:#fff;border:1px solid #cbd2d8;border-radius:4px;padding:10px 12px;margin:8px 0 0;overflow-x:auto}
 """
 
 
