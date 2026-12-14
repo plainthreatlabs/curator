@@ -112,3 +112,18 @@ that label on one child's account:
 - Most useful on Jellyfin and Emby, which can block a tag. Plex can only allow labels, so there the labels
   help you find titles rather than hide them.
 - One command removes them again, like the age labels.
+
+### Check what a child asks for
+
+For anyone whose children request titles in Overseerr, Jellyseerr or Seerr.
+
+Today a request from a child's account waits for you like any other, and Curator only sees the title once it
+is in the library.
+
+The plan is that Curator looks at each request from a child's account as it comes in, with your rules and that
+child's age group:
+
+- A title that isn't for that child is declined, with the reason, so the child knows why.
+- Curator never approves a request. Anything it doesn't decline waits for you as it does today.
+- You name the children's accounts; requests from other accounts are left alone. It starts in preview,
+  listing what it would decline.
