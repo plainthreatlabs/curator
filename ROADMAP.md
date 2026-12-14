@@ -68,3 +68,47 @@ The plan is a short count at the top of the page and in the weekly email after t
 titles sit in the main library, how many grown-up titles sit in the Kids library, and how many titles with a
 family rating it flagged, with the reason for each (a scary scene, a sad death). Nothing is changed by it; it
 reads what the preview already found.
+
+### Check what each child's account can see
+
+For anyone who has set up a child's account and wants to know it really holds only what it should.
+
+Today Curator sorts and labels titles, and the server's own restrictions decide what each account sees. Those
+restrictions can let titles through (unrated titles, rows like Up Next, a label set up the wrong way), and the
+only way to find out is to sign in as the child and look.
+
+The plan is a check, per child's account, that lists titles the account can open which Curator has judged not
+for kids, or too old for that child's age group:
+
+- It only reads; it changes nothing on the server.
+- The list is on Curator's page. The weekly email gives a count and a link, not titles.
+- Off until you name the accounts to check.
+
+### Move a child up an age group on their birthday
+
+For anyone using [age groups](docs/age-groups.md) whose children keep growing.
+
+Today you let each child's account see the age labels up to their age, and change it by hand as they get
+older.
+
+The plan is a setting with each child's account and their birth month and year. Curator works out the age
+group and, in the month of the birthday, lets that account see the next group's titles:
+
+- Only the month and year are kept, not the full date.
+- It starts in preview and lists the change it would make, like the rest of age groups.
+- It only ever widens an account to the group its age allows; it never opens the whole library.
+
+### Labels for what worries you
+
+For anyone who wants to keep one kind of scene (scary, a sad death, rude language) from one child but not
+another.
+
+Today a kids title gets a kids label and, with age groups, an age label.
+
+The plan is a label for each worry your rules name, added to the kids titles that have it, so you can block
+that label on one child's account:
+
+- You choose the worries in your rules; Curator adds no others.
+- Most useful on Jellyfin and Emby, which can block a tag. Plex can only allow labels, so there the labels
+  help you find titles rather than hide them.
+- One command removes them again, like the age labels.
