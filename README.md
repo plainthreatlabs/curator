@@ -28,6 +28,23 @@ docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/plainthreatlabs/curator python de
 Open <http://localhost:8080> for the decide page, `/setup` for the setup page, `/settings` and `/email`.
 The pictures in these guides come from it. The demo has no login, so it listens on this computer only.
 
+## Do you need it?
+
+Not always. If you add every title yourself and choose the Kids folder in Radarr or Sonarr as you go, that
+works, and Curator adds little. It earns its place when:
+
+- **You already have a big library.** It goes through what is there and has Radarr/Sonarr move the kids
+  titles over its first nights, instead of you sorting hundreds by hand.
+- **Other people add titles.** Requests from the family and anything someone else adds usually land in the
+  main folder. Curator sorts them overnight.
+- **A rating isn't enough.** A rating filter lets through a G-rated film that frightens a four-year-old, and
+  unrated titles are either all blocked or all let in. Curator judges what happens in each title, by rules you
+  write, and asks you when it isn't sure.
+- **Your children are different ages.** [Age groups](#age-groups) give each child's account its own list from
+  one Kids library, with no tagging by hand (Plex needs Plex Pass for this).
+- **Plex mixes them back.** On Plex, the leak sweep catches kids titles that turn up in the main library
+  again.
+
 ## Which server does what
 
 | | Plex | Jellyfin | Emby |
