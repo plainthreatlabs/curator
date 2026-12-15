@@ -23,8 +23,10 @@ why).
 
 Then the key that lets Curator in:
 
-- **Plex token:** in Plex Web, open any movie, click the `...` menu, choose **Get Info**, then **View XML**.
-  A new tab opens. The token is the last part of that tab's address, after `X-Plex-Token=`.
+- **Plex token:** you can skip this one: on the setup page, **Sign in with Plex instead** signs Curator in on
+  Plex's own page. To find the token yourself: in Plex Web, open any movie, click the `...` menu, choose
+  **Get Info**, then **View XML**. A new tab opens. The token is the last part of that tab's address, after
+  `X-Plex-Token=`.
 - **Jellyfin API key:** **Dashboard**, then **API Keys**, then the plus button. Name it `Curator`.
 - **Emby API key:** **Settings**, then **API Keys**, then **New API Key**. Name it `Curator`.
 

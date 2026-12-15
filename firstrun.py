@@ -228,6 +228,38 @@ def write(data_dir, values):
     os.replace(path + ".tmp", path)
 
 
+# Without a page password, the browser that just pressed Save stays signed in across the restart: the token its
+# cookie holds is left here for the restarted Curator, which takes it once (take_handoff) and deletes the file. It
+# is readable only by Curator's user, beside settings.json and its keys, so it opens nothing those don't.
+HANDOFF, HANDOFF_SECONDS = ".page-handoff", 600
+
+
+def leave_handoff(data_dir, token):
+    path = os.path.join(data_dir, HANDOFF)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump({"token": token, "until": time.time() + HANDOFF_SECONDS}, f)
+
+
+def take_handoff(data_dir):
+    """The token left by the last Save, or None. The file goes either way, so a token is taken at most once, and
+    one left by a restart that never came is no use ten minutes on."""
+    path = os.path.join(data_dir, HANDOFF)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = None
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    if not isinstance(data, dict) or not isinstance(data.get("token"), str) or len(data["token"]) < 40:
+        return None
+    until = data.get("until")
+    return data["token"] if isinstance(until, (int, float)) and time.time() < until else None
+
+
 def writable(data_dir):
     try:
         os.makedirs(data_dir, exist_ok=True)
@@ -257,8 +289,10 @@ def clean_url(text, example):
 AGENT = "Curator (+https://github.com/plainthreatlabs/curator)"
 
 
-def fetch(url, headers, timeout=10):
-    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": AGENT, **headers})
+def fetch(url, headers, timeout=10, data=None):
+    """`data`: a body, which makes it a POST."""
+    req = urllib.request.Request(url, data=data,
+                                 headers={"Accept": "application/json", "User-Agent": AGENT, **headers})
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read() or b"null")
 
@@ -299,12 +333,70 @@ def check_server(kind, url, key):
         raise Problem(explain(e, cls.name, url)) from None
 
 
+# "Sign in with Plex" on the server step, so nobody has to dig the token out of Plex Web's XML view. It is the
+# sign-in every Plex app uses: Curator gets a code from plex.tv, the person signs in on Plex's own page in their
+# browser, and Curator then fetches the token that sign-in made. Curator never sees the password; the token shows
+# in Plex under Authorized Devices as "Curator", where it can be taken back. Nothing goes to plex.tv until the
+# button is pressed.
+PLEX_TV = "https://plex.tv/api/v2"
+PLEX_ID = re.compile(r"[A-Za-z0-9]{4,64}")              # plex.tv's codes; also what goes into the link
+PLEX_TOKEN = re.compile(r"[A-Za-z0-9_-]{10,200}")
+
+
+def plex_pin(client):
+    """A new sign-in code from plex.tv: (id, code)."""
+    try:
+        pin = fetch(f"{PLEX_TV}/pins?strong=true", {"X-Plex-Product": "Curator", "X-Plex-Client-Identifier": client},
+                    data=b"")
+        pin_id, code = int(pin["id"]), str(pin["code"])
+    except Exception:
+        raise Problem("Couldn't reach plex.tv to sign in. Try again in a moment, or enter the token below "
+                      "instead.") from None
+    if not PLEX_ID.fullmatch(code):
+        raise Problem("plex.tv gave an answer Curator doesn't understand. Enter the token below instead.")
+    return pin_id, code
+
+
+def plex_token(client, pin_id):
+    """The token the sign-in for `pin_id` made, or None while it hasn't happened yet."""
+    try:
+        pin = fetch(f"{PLEX_TV}/pins/{int(pin_id)}", {"X-Plex-Client-Identifier": client})
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise Problem("The Plex sign-in ran out of time (it lasts 15 minutes). Press Sign in with Plex "
+                          "again.") from None
+        raise Problem(f"plex.tv answered with an error (HTTP {e.code}). Try again in a moment.") from None
+    except Exception:
+        raise Problem("Couldn't reach plex.tv to finish the sign-in. Try again in a moment.") from None
+    token = (pin or {}).get("authToken") if isinstance(pin, dict) else None
+    return token if isinstance(token, str) and PLEX_TOKEN.fullmatch(token) else None
+
+
+def plex_link(client, code):
+    """Plex's own sign-in page for `code`, opened in the person's browser."""
+    return "https://app.plex.tv/auth#?" + urllib.parse.urlencode(
+        {"clientID": client, "code": code, "context[device][product]": "Curator"})
+
+
 def check_arr(label, url, key):
     """Radarr's or Sonarr's root folders, as it sees them."""
     try:
         return sorted({str(r["path"]).rstrip("/") or "/" for r in fetch(f"{url}/api/v3/rootfolder", {"X-Api-Key": key})})
     except Exception as e:
         raise Problem(explain(e, label, url)) from None
+
+
+def check_folder(url, key, path):
+    """Whether Radarr or Sonarr sees `path` as a folder: True, False, or None when it can't be told (an older
+    version, an error). The kids folder is often no root folder of its own (on Plex it sits inside the main one),
+    so it is looked up by name in its parent's listing. Its own `filesystem/type` says "folder" for any path."""
+    parent, _, name = path.rstrip("/").rpartition("/")
+    try:
+        listing = fetch(f"{url}/api/v3/filesystem?includeFiles=false&path=" + urllib.parse.quote(f"{parent}/"),
+                        {"X-Api-Key": key})
+        return any(str(d.get("name")) == name for d in listing.get("directories") or [] if d.get("type") == "folder")
+    except Exception:       # the step goes on unchecked, as before this check was added
+        return None
 
 
 # The free choice that needs nothing comes first, and a new setup starts on it (first_judge).
@@ -473,6 +565,8 @@ class Wizard:
         self.libraries = []     # library names on the server
         self.roots = {}         # "radarr" / "sonarr": the root folders it has
         self.done = set()
+        # Sign in with Plex: this setup's name to plex.tv, the code being signed in with, the token it made
+        self.plex_client, self.plex_pin, self.plex_signed = secrets.token_hex(16), None, ""
 
     @classmethod
     def reopen(cls, data_dir, model, env):
@@ -510,7 +604,8 @@ class Wizard:
             raise Problem("Choose which media server you use.")
         cls, prefix, secret, port, _ = KINDS[kind]
         url = clean_url(form.get("url"), f"http://{kind}.example.com:{port}")
-        key = form.get("key", "").strip() or (self.v.get(f"{prefix}_{secret}", "") if kind == self.kind else "")
+        key = form.get("key", "").strip() or (self.plex_signed_in() if kind == "plex" else "")
+        key = key or (self.v.get(f"{prefix}_{secret}", "") if kind == self.kind else "")
         if not key:
             raise Problem(f"Enter the {cls.name} {'token' if secret == 'TOKEN' else 'API key'}.")
         names = check_server(kind, url, key)
@@ -526,6 +621,19 @@ class Wizard:
                 self.v[k] = g
         self.done.add("server")
         return "libraries"
+
+    def plex_start(self):
+        self.plex_pin, self.plex_signed = plex_pin(self.plex_client), ""
+
+    def plex_signed_in(self):
+        """The token from Sign in with Plex, once the person has signed in on Plex's page; "" when it wasn't used."""
+        if self.plex_pin and not self.plex_signed:
+            token = plex_token(self.plex_client, self.plex_pin[0])
+            if not token:
+                raise Problem("Plex hasn't seen the sign-in yet. Finish it on Plex's page (the link below), then "
+                              "press Test and continue again.")
+            self.plex_signed, self.plex_pin = token, None
+        return self.plex_signed
 
     def refresh_libraries(self):
         _, prefix, secret, _, _ = KINDS[self.kind]
@@ -588,6 +696,11 @@ class Wizard:
             if self.kind != "plex" and kids.startswith(main + "/"):
                 raise Problem(f"On {KINDS[self.kind][0].name} the kids folder has to sit beside the main folder, not "
                               f"inside it, or its titles show in both libraries. Give another folder for {what}.")
+            # A typo here would only show at the first live run, as titles moved to a folder no library reads.
+            if check_folder(self.v[f"{name.upper()}_URL"], self.v.get(f"{name.upper()}_KEY", ""), kids) is False:
+                raise Problem(f"{label} can't see <code>{esc(kids)}</code>. Make the folder first (it can be empty), "
+                              f"and give it as {label} sees it, like <code>{esc(main)}</code>: {label}'s paths can "
+                              "differ from your media server's.")
             chosen[f"{p}_ROOT"], chosen[f"KIDS_{p}_ROOT"] = main, kids
         self.v.update(chosen)
         self.done.add("folders")
@@ -860,6 +973,20 @@ def title(w):
     return "Curator settings" if w.settings else "Set up Curator"
 
 
+def plex_sign_in(w):
+    """What Sign in with Plex has got to, for the server step (shown only while Plex is picked)."""
+    if w.plex_signed:
+        return ('<div class="hint k k-plex"><b>Signed in to Plex.</b> Curator uses that sign-in, so leave the token '
+                "box empty.</div>")
+    if w.plex_pin:
+        return ('<div class="hint k k-plex"><b>Sign in on Plex\'s page:</b> <a href="'
+                + esc(plex_link(w.plex_client, w.plex_pin[1])) + '" target="_blank" rel="noopener noreferrer">open '
+                "it in a new tab</a>, sign in, then come back and press Test and continue. The token box can stay "
+                "empty.</div>")
+    return ('<div class="hint k k-plex">No token to hand? Press <b>Sign in with Plex instead</b> and sign in on '
+            "Plex's own page. Curator never sees your password.</div>")
+
+
 def form_page(w, step, inner, button, error="", extra=""):
     shown = [s for s in STEPS if s != "folders" or w.roots]
     # The steps as a row of links with the one on screen marked; a step not reached yet is plain text.
@@ -921,8 +1048,12 @@ def render(w, step, error="", form=None):
                  + field("Token or API key", "key", "", kind="password", keep=have)
                  # one hint per server; the CSS (KIND_CSS) leaves only the picked server's on the page
                  + "".join(f'<div class="hint k k-{k}">{c[4]}{helplink(k, "key", c[0].name + " explains it")}</div>'
-                           for k, c in KINDS.items()))
-        return form_page(w, step, inner, "Test and continue", error)
+                           for k, c in KINDS.items())
+                 + plex_sign_in(w))
+        # after Test and continue, so Enter in a box still tests rather than starting a sign-in
+        start = "Sign in with Plex again" if w.plex_pin or w.plex_signed else "Sign in with Plex instead"
+        return form_page(w, step, inner, "Test and continue", error,
+                         f'<button class="k k-plex" name="plex" value="start">{start}</button>')
     if step == "libraries":
         name = KINDS[w.kind][0].name
         inner = (f'<div class="hint lead">Curator found these libraries in {name}. Say which is '
@@ -1052,8 +1183,8 @@ def render(w, step, error="", form=None):
         inner = (field("Password for Curator's page", "password", "",
                        "Recommended. At least 10 characters. The page then asks for a login: user <code>"
                        + esc(w.val("PAGE_USER", "curator")) + "</code> and this password. Without one, the page "
-                       "asks for a code from Curator's log, new each time it starts, so again right after this "
-                       "setup." + (" A password set in <code>.env</code> is in use; one "
+                       "asks for a code from Curator's log, new each time it starts; the browser you save in "
+                       "stays signed in through the restart that follows." + (" A password set in <code>.env</code> is in use; one "
                        "given here takes its place." if w.env.get("PAGE_PASSWORD") and not have else "") + guide("password"),
                        "password", keep=have)
                  + field("The password again", "password2", "", kind="password")
@@ -1186,18 +1317,23 @@ def code_page(settings=False, error="", page=False):
                    sub=f"Enter the {what.lower()} code to {'go on' if settings else 'begin'}", css=CSS, width=680)
 
 
-def done_page(settings=False, judge="claude", login=True):
+def done_page(settings=False, judge="claude", login=True, kept=False):
     """The page after Save. Only Claude or a model leaves a preview.jsonl (the rules send nothing anywhere).
-    `login`: a page password is set. Without one the restarted Curator asks for a new code from its log, which
-    surprises someone who has just typed one, so the page says so and stays up long enough to be read."""
+    `login`: a page password is set. Without one, `kept` says this browser stays signed in across the restart
+    (leave_handoff); either way the page says when a code from the log will be asked, so a second code isn't a
+    surprise, and it stays up long enough to be read."""
     sent = ("" if judge == "rules" else
             " <code>preview.jsonl</code> in Curator's data folder holds exactly what would be sent to "
             + ("Claude." if judge == "claude" else "the model."))
+    where = ("a line that starts with <code>page code:</code>, not the setup code. To sign in with a password "
+             "instead, set one under <b>Settings</b>, <b>Options</b>.</p>")
     code = ("" if login else
-            '<p><b>Curator\'s page has no password</b>, so after the restart it asks for a new code from the log: '
-            "a line that starts with <code>page code:</code>, not the setup code. It asks again after every "
-            "restart. To sign in with a password instead, set one under <b>Settings</b>, <b>Options</b>.</p>")
-    refresh = "8;url=/" if login else "20;url=/"
+            "<p><b>Curator's page has no password.</b> This browser stays signed in after the restart. Another "
+            "browser, or this one after Curator next restarts, is asked for a new code from the log: " + where
+            if kept else
+            "<p><b>Curator's page has no password</b>, so after the restart it asks for a new code from the log: "
+            + where)
+    refresh = "8;url=/" if login or kept else "20;url=/"
     if settings:
         body = (pk.banner("Saved. Curator is restarting with the new settings.", "ok")
                 + "<p>This page goes back to Curator's page in a few seconds.</p>" + code)
@@ -1214,22 +1350,26 @@ def done_page(settings=False, judge="claude", login=True):
 
 # ---------------------------------------------------------------- serving it
 
+SETTINGS_COOKIE = "curator_settings"     # the running Curator's own: its pages without a password take it
+
+
 class Flow:
     """The wizard's pages and posts, for whichever server shows them: the first-run server below, or Curator's
     own page server for its Settings page. `make` builds the Wizard when the pages are first opened; `code`
     (when set) has to be entered first; `guard` is a lock to hold from the save until the restart."""
 
-    def __init__(self, make, settings=False, code=None, guard=None, on_code=None, menu=None):
+    def __init__(self, make, settings=False, code=None, guard=None, on_code=None, menu=None, token=None):
         self.make, self.settings, self.code, self.guard, self.on_code = make, settings, code, guard, on_code
         self.menu = menu        # Curator's row of page links, for the Settings page; called when the pages open
         self.w = None
         self.home = self.prefix = "/settings"
         if not settings:
             self.home, self.prefix = "/", "/setup"
-        self.cookie = "curator_settings" if settings else "curator_setup"
+        self.cookie = SETTINGS_COOKIE if settings else "curator_setup"
         # What the browser keeps after a right code: a long random token, not the code itself, so guessing
-        # through the cookie is no faster a way in than the slowed-down code form.
-        self.token = secrets.token_urlsafe(32)
+        # through the cookie is no faster a way in than the slowed-down code form. `token`: the one the last Save
+        # left (take_handoff), so the browser that saved needs no new code.
+        self.token = token or secrets.token_urlsafe(32)
         self.lock, self.finished = threading.Lock(), threading.Event()
         self.guess_lock, self.wrong, self.closed_until = threading.Lock(), 0, 0.0
 
@@ -1316,11 +1456,22 @@ class Flow:
                             self.guard.release()
                         raise
                     login = bool(w.v.get("PAGE_PASSWORD_HASH") or w.env.get("PAGE_PASSWORD"))   # as curator.PAGE_LOGIN
-                    h.reply(200, done_page(self.settings, w.val("JUDGE", "claude"), login), pk.HTML)
+                    headers = {}
+                    if not login:
+                        try:
+                            leave_handoff(w.data_dir, self.token)
+                            headers["Set-Cookie"] = f"{SETTINGS_COOKIE}={self.token}; HttpOnly; SameSite=Strict; Path=/"
+                        except OSError:
+                            pass    # saved all the same; the page then asks for the code, as it says it may
+                    h.reply(200, done_page(self.settings, w.val("JUDGE", "claude"), login, bool(headers)), pk.HTML,
+                            headers)
                     self.finished.set()
                     return
                 if step != "server" and "server" not in w.done:
                     raise Problem("Start with the media server.")
+                if step == "server" and form.get("plex") == "start":
+                    w.plex_start()
+                    return h.reply(200, render(w, step, form=form), pk.HTML)
                 if step == "libraries" and form.get("again"):
                     w.refresh_libraries()
                     return h.reply(200, render(w, step, form=form), pk.HTML)

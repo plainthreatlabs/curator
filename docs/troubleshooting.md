@@ -145,7 +145,8 @@ folder and restart Curator.
 
 Without a page password, the decide page and Settings are protected by a page code. Curator prints it to its
 log when the code page is opened (the line starting `page code:`; open the page first, then read the log in
-the same place as [the setup code](#i-cant-find-the-setup-code)) and makes a new one each time it starts. Setting a page password on the Options step replaces it with a login (user
+the same place as [the setup code](#i-cant-find-the-setup-code)) and makes a new one each time it starts (the browser that saved the setup stays signed in through the restart
+right after). Setting a page password on the Options step replaces it with a login (user
 `curator`). After a wrong code, wait a moment before the next try.
 
 ### "Curator doesn't answer to this name"

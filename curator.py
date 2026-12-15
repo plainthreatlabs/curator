@@ -1737,9 +1737,13 @@ def _restart_after_save():
 # The setup page's steps again, as the Settings page of the running Curator. It is behind the page login; with
 # no page password it asks for a code from the log instead, and so does the decide page: a click there changes
 # the library, so it is never open to whoever can reach the port.
+# The sign-in the last Save left for the browser that saved (firstrun.leave_handoff). Taken, and so deleted, by
+# the page server only: a one-off command (curator.py --once) must not use it up.
+_HANDOFF = firstrun.take_handoff(DATA) if SERVER and len(sys.argv) == 1 else None
 SETTINGS = firstrun.Flow(lambda: firstrun.Wizard.reopen(DATA, MODEL, ENV), settings=True, guard=_run_lock,
                          code=None if PAGE_LOGIN else firstrun.new_code(), on_code=_settings_code_hint,
-                         menu=lambda: menu("/settings"))
+                         menu=lambda: menu("/settings"),
+                         token=None if PAGE_LOGIN else _HANDOFF)
 
 
 # ---- the Tools page (/tools): the commands people otherwise type into a terminal, as buttons. Behind the same

@@ -17,6 +17,9 @@ import urllib.error
 import firstrun as fr
 
 
+# The real ones: Steps.setUp puts stand-ins in their place.
+CHECK_FOLDER, PLEX_PIN, PLEX_TOKEN = fr.check_folder, fr.plex_pin, fr.plex_token
+
 # The email settings, which are set outside the setup page; with all four, the weekly email can be sent.
 MAIL = {"SMTP_HOST": "smtp.example.com", "SMTP_USER": "u", "SMTP_PASS": "p", "REPORT_TO": "parent@example.com"}
 
@@ -156,7 +159,8 @@ class Steps(unittest.TestCase):
         # A container with a time zone of its own, as the Unraid template asks for. Without one the Options step
         # insists on a choice (test_the_time_zone_has_to_be_chosen).
         self.w = fr.Wizard(self.dir.name, "claude-haiku-5-5", {"TZ": "Europe/Berlin"})
-        names = ("check_server", "check_arr", "check_claude", "check_tmdb", "check_tautulli", "check_llm", "check_gateway")
+        names = ("check_server", "check_arr", "check_claude", "check_tmdb", "check_tautulli", "check_llm", "check_gateway",
+                 "check_folder", "fetch", "plex_pin", "plex_token")
         real = [getattr(fr, n) for n in names]
         self.addCleanup(lambda: [setattr(fr, n, r) for n, r in zip(names, real)])
         fr.check_tmdb = lambda key: self.asked.append(("tmdb", key))
@@ -167,6 +171,8 @@ class Steps(unittest.TestCase):
         fr.check_claude = lambda key, model: self.asked.append((key, model))
         fr.check_llm = lambda url, model, key="": self.asked.append(("llm", url, model, key))
         fr.check_gateway = lambda url, key: self.asked.append(("gateway", url, key))
+        fr.check_folder = lambda url, key, path: True
+        fr.plex_pin = fr.plex_token = None      # nothing reaches plex.tv unless a test says what it answers
 
     def server(self, kind="jellyfin"):
         return self.w.server({"kind": kind, "url": f"{kind}.example.com:8096", "key": "k1"})
@@ -289,6 +295,43 @@ class Steps(unittest.TestCase):
         self.assertNotIn("SONARR_URL", self.w.v)
         self.assertNotIn("KIDS_TV_ROOT", self.w.v)
         self.assertEqual((self.w.v["RADARR_KEY"], self.w.v["KIDS_MOVIES_ROOT"]), ("rk", "/movies-kids"))
+
+    def test_a_kids_folder_radarr_cant_see_is_refused(self):
+        """A typo in the kids folder is caught on the page, not at the first live run; when Radarr or Sonarr can't
+        be asked (None), the step goes on as before."""
+        self.server("plex")
+        self.w.arr({"radarr_url": "http://radarr.example.com:7878", "radarr_key": "rk"})
+        asked = []
+        fr.check_folder = lambda url, key, path: asked.append((url, key, path)) or {"/movies/_Kid": False}.get(path)
+        with self.assertRaises(fr.Problem) as c:
+            self.w.folders({"MOVIES_ROOT": "/movies", "KIDS_MOVIES_ROOT": "/movies/_Kid"})
+        self.assertIn("Radarr can't see <code>/movies/_Kid</code>", str(c.exception))
+        self.assertNotIn("folders", self.w.done)
+        self.assertEqual(asked, [("http://radarr.example.com:7878", "rk", "/movies/_Kid")])
+        self.assertEqual(self.w.folders({"MOVIES_ROOT": "/movies", "KIDS_MOVIES_ROOT": "/movies/_Kids"}), "claude")
+
+    def test_check_folder_asks_for_the_parent(self):
+        got = []
+
+        def fetch(url, headers, timeout=10):
+            got.append((url, headers))
+            return {"parent": "/", "directories": [{"type": "folder", "name": "_Kids", "path": "/media/Movies/_Kids/"},
+                                                   {"type": "file", "name": "Kids TV", "path": "/media/Movies/Kids TV"}]}
+        fr.fetch = fetch
+        self.assertIs(CHECK_FOLDER("http://r.example.com:7878", "rk", "/media/Movies/_Kids/"), True)
+        self.assertEqual(got[-1], ("http://r.example.com:7878/api/v3/filesystem?includeFiles=false&path=/media/Movies/",
+                                   {"X-Api-Key": "rk"}))
+        self.assertIs(CHECK_FOLDER("http://r.example.com:7878", "rk", "/media/Movies/_kids"), False)   # case counts
+        self.assertIs(CHECK_FOLDER("http://r.example.com:7878", "rk", "/media/Movies/Kids TV"), False)  # a file
+        CHECK_FOLDER("http://r.example.com:7878", "rk", "/Kids Movies")                  # at the top: lists /
+        self.assertTrue(got[-1][0].endswith("&path=/"))
+        CHECK_FOLDER("http://r.example.com:7878", "rk", "/media/a&b=c/Kids")             # the path is quoted
+        self.assertTrue(got[-1][0].endswith("&path=/media/a%26b%3Dc/"))
+
+        def broken(url, headers, timeout=10):
+            raise OSError("refused")
+        fr.fetch = broken
+        self.assertIsNone(CHECK_FOLDER("http://r.example.com:7878", "rk", "/media/Movies/_Kids"))
 
     def test_no_root_folder_is_explained(self):
         self.server()
@@ -543,6 +586,144 @@ class Steps(unittest.TestCase):
             self.assertIn("restarting in preview", p.sent[1])
             self.assertEqual("page code:" in p.sent[1], said, password)
             self.assertEqual("new code from the log at every start" in fr.render(self.w, "review"), said, password)
+
+    def test_sign_in_with_plex(self):
+        """Sign in with Plex gets a code and shows Plex's page for it; Test and continue then waits for the sign-in
+        and uses the token it made, with the token box left empty."""
+        flow = fr.Flow(lambda: self.w, code="ab12-cd34")
+        cookie = f"curator_setup={flow.token}"
+        pins, polls = [], []
+        fr.plex_pin = lambda client: pins.append(client) or (7, "ABCD1234")
+        fr.plex_token = lambda client, pin: polls.append((client, pin)) or None
+        page = fr.render(self.w, "server")
+        self.assertLess(page.index('class="primary"'), page.index('name="plex"'))    # Enter tests, not signs in
+        self.assertIn("Sign in with Plex instead", page)
+        form = {"kind": "plex", "url": "plex.example.com:32400", "key": ""}
+        p = Page(cookie=cookie)
+        flow.post(p, "/setup/server", {**form, "plex": "start"})
+        self.assertEqual((p.sent[0], pins), (200, [self.w.plex_client]))
+        self.assertIn(f"https://app.plex.tv/auth#?clientID={self.w.plex_client}&amp;code=ABCD1234&amp;"
+                      "context%5Bdevice%5D%5Bproduct%5D=Curator", p.sent[1])
+        self.assertIn('target="_blank" rel="noopener noreferrer"', p.sent[1])
+        self.assertIn('value="plex.example.com:32400"', p.sent[1])                      # what was typed stays
+        flow.post(p, "/setup/server", form)
+        self.assertIn("Plex hasn't seen the sign-in yet", p.sent[1])
+        self.assertEqual((polls, self.asked), ([(self.w.plex_client, 7)], []))
+        fr.plex_token = lambda client, pin: "tok-from-plex-123"
+        flow.post(p, "/setup/server", form)
+        self.assertEqual(p.sent[0], 303)
+        self.assertEqual(self.asked, [("plex", "http://plex.example.com:32400", "tok-from-plex-123")])
+        self.assertEqual(self.w.v["PLEX_TOKEN"], "tok-from-plex-123")
+        self.assertIn("Signed in to Plex", fr.render(self.w, "server"))
+        fr.plex_token = None                    # signed in: plex.tv isn't asked again
+        flow.post(p, "/setup/server", form)
+        self.assertEqual(self.asked[-1][2], "tok-from-plex-123")
+
+    def test_a_typed_token_wins_over_a_plex_sign_in(self):
+        fr.plex_pin = lambda client: (7, "ABCD1234")
+        fr.plex_token = None
+        self.w.plex_start()
+        self.w.server({"kind": "plex", "url": "plex.example.com:32400", "key": "typed-token"})
+        self.assertEqual(self.asked, [("plex", "http://plex.example.com:32400", "typed-token")])
+        self.w.server({"kind": "jellyfin", "url": "jf.example.com:8096", "key": "k"})   # no Plex, no plex.tv
+
+    def test_plex_tv_calls(self):
+        got = []
+
+        def answer(reply):
+            def fetch(url, headers, timeout=10, data=None):
+                got.append((url, headers, data))
+                if isinstance(reply, Exception):
+                    raise reply
+                return reply
+            fr.fetch = fetch
+        answer({"id": 912, "code": "22H3abcd"})
+        self.assertEqual(PLEX_PIN("c1"), (912, "22H3abcd"))
+        self.assertEqual(got[-1], ("https://plex.tv/api/v2/pins?strong=true",
+                                   {"X-Plex-Product": "Curator", "X-Plex-Client-Identifier": "c1"}, b""))   # a POST
+        answer({"id": 912, "code": "<b>x</b>"})
+        with self.assertRaisesRegex(fr.Problem, "doesn't understand"):
+            PLEX_PIN("c1")
+        answer(OSError("down"))
+        with self.assertRaisesRegex(fr.Problem, "Couldn't reach plex.tv"):
+            PLEX_PIN("c1")
+        answer({"id": 912, "authToken": None})
+        self.assertIsNone(PLEX_TOKEN("c1", 912))
+        self.assertEqual(got[-1], ("https://plex.tv/api/v2/pins/912", {"X-Plex-Client-Identifier": "c1"}, None))
+        answer({"id": 912, "authToken": "fake-token-from-plex"})
+        self.assertEqual(PLEX_TOKEN("c1", 912), "fake-token-from-plex")
+        answer({"authToken": "a b<script>"})
+        self.assertIsNone(PLEX_TOKEN("c1", 912))
+        answer([1])
+        self.assertIsNone(PLEX_TOKEN("c1", 912))
+        answer(urllib.error.HTTPError("u", 404, "gone", {}, None))
+        with self.assertRaisesRegex(fr.Problem, "ran out of time"):
+            PLEX_TOKEN("c1", 912)
+        answer(OSError("down"))
+        with self.assertRaisesRegex(fr.Problem, "Couldn't reach plex.tv"):
+            PLEX_TOKEN("c1", 912)
+
+    def test_the_browser_that_saves_stays_signed_in(self):
+        """Without a page password, Save leaves the browser's token for the restarted Curator and gives the browser
+        the cookie its pages take; the token is taken once, and not after ten minutes. With a password, nothing."""
+        flow = fr.Flow(lambda: self.w, code="ab12-cd34")
+        self.walk()
+        self.w.options({"password_off": "1"})
+        cookie = f"curator_setup={flow.token}"
+        p = Page(cookie=cookie)
+        flow.post(p, "/setup/review", {})
+        self.assertEqual(p.sent[2]["Set-Cookie"], f"curator_settings={flow.token}; HttpOnly; SameSite=Strict; Path=/")
+        self.assertIn("This browser stays signed in after the restart", p.sent[1])
+        self.assertIn('content="8;url=/"', p.sent[1])
+        path = os.path.join(self.dir.name, fr.HANDOFF)
+        if os.name == "posix":
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        token = fr.take_handoff(self.dir.name)
+        self.assertEqual(token, flow.token)
+        self.assertFalse(os.path.exists(path))
+        self.assertIsNone(fr.take_handoff(self.dir.name))                      # once only
+        after = fr.Flow(lambda: self.w, settings=True, code="ef56-ab78", token=token)
+        self.assertTrue(after.allowed(Page(cookie=f"curator_settings={token}")))
+        self.assertFalse(after.allowed(Page(cookie="curator_settings=" + "x" * 43)))
+        fr.leave_handoff(self.dir.name, token)
+        real = fr.time.time
+        fr.time.time = lambda: real() + fr.HANDOFF_SECONDS + 1
+        try:
+            self.assertIsNone(fr.take_handoff(self.dir.name))                  # left by a restart that never came
+        finally:
+            fr.time.time = real
+        self.assertFalse(os.path.exists(path))
+        for junk in ("", "[1]", '{"token": "short", "until": 9e99}', '{"token": 5, "until": 9e99}',
+                     '{"token": "' + "x" * 43 + '", "until": "soon"}'):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(junk)
+            self.assertIsNone(fr.take_handoff(self.dir.name), junk)
+            self.assertFalse(os.path.exists(path))
+
+    def test_with_a_password_nothing_is_handed_over(self):
+        flow = fr.Flow(lambda: self.w, code="ab12-cd34")
+        self.walk()                                                            # it sets a password
+        p = Page(cookie=f"curator_setup={flow.token}")
+        flow.post(p, "/setup/review", {})
+        self.assertIn("restarting in preview", p.sent[1])
+        self.assertNotIn("Set-Cookie", p.sent[2])
+        self.assertFalse(os.path.exists(os.path.join(self.dir.name, fr.HANDOFF)))
+
+    def test_a_handoff_that_cant_be_written_says_a_code_comes(self):
+        flow = fr.Flow(lambda: self.w, code="ab12-cd34")
+        self.walk()
+        self.w.options({"password_off": "1"})
+        real = fr.leave_handoff
+        self.addCleanup(setattr, fr, "leave_handoff", real)
+
+        def full(*a):
+            raise OSError("no space")
+        fr.leave_handoff = full
+        p = Page(cookie=f"curator_setup={flow.token}")
+        flow.post(p, "/setup/review", {})
+        self.assertNotIn("Set-Cookie", p.sent[2])
+        self.assertIn("after the restart it asks for a new code", p.sent[1])
+        self.assertIn('content="20;url=/"', p.sent[1])
 
     def test_a_missing_kids_library_is_explained_on_the_page(self):
         """When no library looks like a kids one, the libraries step says how to make it on that server."""

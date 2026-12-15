@@ -30,6 +30,11 @@ Choose Plex, Jellyfin or Emby, and give its address with the port and its token 
 under the key box says where to find it on the server you picked. Give the address you use in a browser,
 not `localhost`.
 
+With Plex you can skip the token: press **Sign in with Plex instead**, open the link it shows, sign in on
+Plex's page, then come back and press **Test and continue** with the token box left empty. Curator never sees
+your password, and the sign-in shows in Plex under **Authorized Devices** as Curator, where you can remove it.
+This is the only time the setup page talks to plex.tv.
+
 An address can start with `https://` here and on every later step. If the server uses a certificate you
 made yourself, Curator has to be given that certificate first:
 [Troubleshooting](troubleshooting.md#curator-doesnt-trust-its-certificate) says how.
@@ -55,7 +60,8 @@ this step** to go without both.
 <img src="images/setup-folders.png" width="560" alt="Step 4: the main folder and the kids folder for movies and TV">
 
 Only shown if you gave Radarr or Sonarr. Pick the main folder from the list and type the kids folder, as
-Radarr and Sonarr see them. Curator suggests the usual layout.
+Radarr and Sonarr see them. Curator suggests the usual layout. It asks Radarr or Sonarr whether they can see
+each kids folder, so a typo shows here and not at the first live run: make the folder first (it can be empty).
 
 ## 5. Who decides
 
@@ -91,9 +97,9 @@ Compose files start on UTC). Start typing a city and pick yours; this step has n
 until you have. Type `UTC` to keep UTC. A container given its own time zone, like Unraid's, starts on that.
 
 Set a password if anyone else on your network could open the page: at least 10 characters, typed twice.
-Without one, the page asks for a code from Curator's log instead, a new one each time Curator starts. That
-includes right after this setup: the code it asks for then is on a line that starts with `page code:`, not
-the setup code. The other boxes are optional:
+Without one, the page asks for a code from Curator's log instead, a new one each time Curator starts. The
+browser you save the setup in stays signed in through the restart that follows; another browser is asked for
+the code, which is on a line that starts with `page code:`, not the setup code. The other boxes are optional:
 
 - **Write parent tips into the summaries** (not shown with Simple, which writes no tips): see [Parent tips](features.md#parent-tips).
 - **TMDb API key** (not shown with Simple): adds keywords to what Claude or your model is told about a title.

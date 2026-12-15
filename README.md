@@ -128,14 +128,17 @@ tags of that item then stop updating).
 - **GitHub once a day.** The update check asks GitHub (`api.github.com`) for the list of Curator releases;
   nothing about your setup or library is sent. Turn it off on the Updates page or with `UPDATE_CHECK=off`;
   then GitHub is asked only when you press **Check now** there.
+- **plex.tv only if you sign in with Plex.** **Sign in with Plex instead** on the setup page asks plex.tv for a
+  sign-in code, and then for the token your sign-in made; the sign-in itself happens on Plex's own page, so
+  Curator never sees your password. Nothing else goes to plex.tv.
 - **Never deletes media.** Curator moves folders through Radarr/Sonarr and edits metadata on the server
   (labels or tags, and summaries when parent tips are on). It deletes only the Most Watched collections it
   created, when they become empty.
 
 ## What you need
 
-- One media server: Plex with a Plex token, or Jellyfin or Emby with an API key (made in the server's
-  dashboard under API Keys).
+- One media server: Plex (sign in on the setup page, or give a Plex token), or Jellyfin or Emby with an
+  API key (made in the server's dashboard under API Keys).
 - An Anthropic API key, or a free alternative: a model on your own machine, or no model (see
   [Who decides](#who-decides)).
 - Radarr and Sonarr for the moves and the match check. Without them Curator still labels titles
@@ -234,7 +237,8 @@ the end of the log, on a line like `setup code: a1b2-c3d4`.
 Open `http://localhost:8080` on the Docker host and enter the setup code from the log. The setup page asks
 for:
 
-1. **Your media server**: Plex, Jellyfin or Emby, its address and its token or API key.
+1. **Your media server**: Plex, Jellyfin or Emby, its address and its token or API key (with Plex you can sign
+   in instead).
 2. **Your libraries**: it lists the ones on the server, and you say which four are movies, kids movies, TV
    and kids TV.
 3. **Radarr and Sonarr** (optional) and the folders titles move between.

@@ -48,6 +48,9 @@ ANSWERS = {      # the setup page's answers; example.com addresses, no real keys
 firstrun.check_server = lambda kind, url, key: list(LIBRARIES)
 firstrun.check_arr = lambda label, url, key: ["/media/Movies"] if label == "Radarr" else ["/media/TV"]
 firstrun.check_claude = firstrun.check_llm = firstrun.check_tmdb = firstrun.check_tautulli = lambda *a, **k: None
+firstrun.check_folder = lambda url, key, path: True
+firstrun.plex_pin = lambda client: (1, "DEMO")
+firstrun.plex_token = lambda client, pin: "demo-token"
 
 
 def filled(data_dir, settings=False):

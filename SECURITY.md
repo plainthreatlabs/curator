@@ -39,6 +39,9 @@ for that version (`.github/workflows/release.yml`). The release page is then mad
 - Wrong page logins and wrong page codes are slowed down. A password saved on the setup page is kept in
   `settings.json` only as a salted hash; one saved as typed by a version before 1.1.1 is turned into a hash
   when Curator starts.
+- Without a page password, the browser that saves the setup stays signed in through the restart that follows:
+  its sign-in is left in `.page-handoff` in the data folder (readable only by Curator's user), taken once by
+  the restarted Curator and deleted, and of no use after 10 minutes.
 - The base image is pinned to an exact version tag (not a digest), the four Python packages Curator installs
   to exact versions (the packages they pull in are not pinned), and the GitHub Actions to commit hashes.
 
