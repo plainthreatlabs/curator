@@ -43,6 +43,9 @@ Tautulli 8181) and that it starts with `http://`, or `https://` if that is how y
 The address starts with `https://` and the server answered, but its certificate isn't one Curator can
 check. The words in brackets say why.
 
+- **Plex with an IP address** (`https://192.0.2.10:32400`, "IP address mismatch"): Plex's own certificate
+  is made only for its `plex.direct` name, so no IP address or name of yours matches it. On your home
+  network, start the address with `http://` instead (`http://192.0.2.10:32400`); Plex answers on both.
 - **"self-signed certificate"** or **"unable to get local issuer certificate"**: the certificate was made
   by you or by a certificate authority of your own. Give Curator the certificate (or your authority's
   certificate) as a file in PEM format, the kind that starts with `-----BEGIN CERTIFICATE-----`:

@@ -312,10 +312,14 @@ def explain(e, what, url):
         return f"{what} answered at {esc(url)} with an error (HTTP {e.code}). Try again in a moment."
     tls = getattr(e, "reason", e)   # urllib wraps a failed handshake in URLError
     if isinstance(tls, ssl.SSLCertVerificationError):
-        return (f"{what} answered at {esc(url)}, but Curator doesn't trust its certificate "
-                f"({esc((getattr(tls, 'verify_message', '') or 'it could not be checked').rstrip('.'))}). If you made the certificate yourself, "
-                "give Curator its file with <code>CA_FILE</code>. If it was made for another name, use that name "
-                "in the address." + guide("cert", "How"))
+        said = (f"{what} answered at {esc(url)}, but Curator doesn't trust its certificate "
+                f"({esc((getattr(tls, 'verify_message', '') or 'it could not be checked').rstrip('.'))}). ")
+        if what == "Plex":      # the usual case: Plex's own certificate is for its plex.direct name, never an IP
+            return (said + "Plex's own certificate fits only its <code>plex.direct</code> name, not an IP address "
+                    "or a name of yours, so on your home network start the address with <code>http://</code> "
+                    "instead, for example <code>http://192.0.2.10:32400</code>." + guide("cert", "More"))
+        return (said + "If you made the certificate yourself, give Curator its file with <code>CA_FILE</code>. "
+                "If it was made for another name, use that name in the address." + guide("cert", "How"))
     if isinstance(tls, ssl.SSLError):
         return (f"Couldn't make a secure connection to {esc(url)}. If you open it with <code>http://</code> in a "
                 "browser, start the address with <code>http://</code> here too.")

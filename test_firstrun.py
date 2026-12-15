@@ -132,6 +132,11 @@ class Checks(unittest.TestCase):
         cert.verify_message = "self-signed <certificate>"
         got = fr.explain(urllib.error.URLError(cert), "Plex", "https://p")
         self.assertIn("doesn't trust its certificate (self-signed &lt;certificate&gt;)", got)
+        self.assertIn("start the address with <code>http://</code>", got)       # Plex: its own certificate
+        self.assertNotIn("CA_FILE", got)
+        self.assertIn("docs/troubleshooting.md#curator-doesnt-trust-its-certificate", got)
+        got = fr.explain(urllib.error.URLError(cert), "Jellyfin", "https://p")
+        self.assertNotIn("plex.direct", got)
         self.assertIn("CA_FILE", got)
         self.assertIn("docs/troubleshooting.md#curator-doesnt-trust-its-certificate", got)
         self.assertNotIn("Couldn't reach", got)

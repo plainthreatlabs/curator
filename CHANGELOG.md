@@ -3,6 +3,18 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.5.2
+
+A clearer message for a common Plex address mistake. Upgrading is optional; nothing needs to be done by hand.
+
+**Changed**
+- When Plex is given with `https://` and an IP address, the setup page now says why that fails (Plex's own
+  certificate only fits its `plex.direct` name) and to use `http://` on the home network instead. Before, it
+  talked about certificate files that don't apply to Plex.
+
+**Docs**
+- Troubleshooting covers the Plex case under "Curator doesn't trust its certificate".
+
 ## 1.5.1
 
 A smoother Plex sign-in. Upgrading is optional; nothing needs to be done by hand.
