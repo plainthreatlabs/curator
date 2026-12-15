@@ -17,7 +17,7 @@ services:
     volumes:
       - curator-data:/data
     ports:
-      - "8080:8080"
+      - "8080:8080"            # on QNAP, 8080 is the NAS's own page: use "8081:8080"
     mem_limit: 768m
     security_opt: [no-new-privileges]
     cap_drop: [ALL]

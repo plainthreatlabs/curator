@@ -22,21 +22,31 @@ the run starts within a minute or so of it waking.
 
 Make a folder named `curator` in your own user folder (`C:\Users\<your name>` on Windows, your home folder
 on a Mac), not in Documents, Desktop or another folder that OneDrive or iCloud keeps in sync: Curator saves
-your keys in it, and a sync in progress can stop a save. Download
-[`compose.example.yaml`](../compose.example.yaml) into it: the link opens the file on GitHub, where you
-press **Download raw file** (the arrow at the top right of the file). Rename the file to `compose.yaml`.
-
-Windows hides file endings by default. If the file is really named `compose.yaml.txt`, Docker won't find
-it: in File Explorer choose **View**, **Show**, **File name extensions** and check.
-
-## 3. Start Curator
+your keys in it, and a sync in progress can stop a save.
 
 Open a terminal in that folder:
 
 - **Windows:** open the folder in File Explorer, click the address bar, type `powershell` and press Enter.
 - **Mac:** open Terminal, type `cd ` (with the space), drag the folder onto the window and press Return.
 
-Then run:
+Then download Curator's Compose file into it, already named `compose.yaml`
+([this file](../compose.example.yaml), if you want to read it first). On Windows:
+
+```
+curl.exe -fsSLo compose.yaml https://raw.githubusercontent.com/plainthreatlabs/curator/main/compose.example.yaml
+```
+
+On a Mac:
+
+```
+curl -fsSLo compose.yaml https://raw.githubusercontent.com/plainthreatlabs/curator/main/compose.example.yaml
+```
+
+The command prints nothing when it works.
+
+## 3. Start Curator
+
+In the same terminal, run:
 
 ```
 docker compose up -d
@@ -55,7 +65,7 @@ docker compose logs curator
 Near the end is a line like `setup code: a1b2-c3d4`. The code is new every time Curator starts.
 
 `docker compose` commands only work in the folder that holds `compose.yaml`. If you closed the terminal,
-open one in that folder again as in step 3, or run this one from any folder:
+open one in that folder again as in step 2, or run this one from any folder:
 
 ```
 docker logs curator
@@ -95,10 +105,15 @@ When that looks right, go on to [Going live](going-live.md), then [Using each fe
 
 ## Your family's rules
 
-Curator starts with built-in rules. To write your own, save
-[`policy.example.txt`](../policy.example.txt) (**Download raw file** on GitHub, as in step 2) as `policy.txt` in the `config` folder beside `compose.yaml`
-(Docker made that folder at the first start), edit it, and run `docker compose restart curator`. On
-Windows, check as in step 2 that the file isn't really named `policy.txt.txt`. See
+Curator starts with built-in rules. To write your own, download the example
+([`policy.example.txt`](../policy.example.txt)) as `policy.txt` into the `config` folder beside
+`compose.yaml` (Docker made that folder at the first start). In the `curator` folder, on Windows:
+
+```
+curl.exe -fsSLo config/policy.txt https://raw.githubusercontent.com/plainthreatlabs/curator/main/policy.example.txt
+```
+
+On a Mac, the same without `.exe`. Edit it, and run `docker compose restart curator`. See
 [Your family's rules](features.md#your-familys-rules).
 
 The rules file is only used with Claude or a model; Simple (the rules on the setup page) ignores it.

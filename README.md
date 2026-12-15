@@ -4,13 +4,12 @@
 
 Curator keeps a separate Kids library on your media server: Plex, Jellyfin or Emby. Each night it decides
 which movies and shows suit your children, moves them into (or out of) the Kids folders, and leaves the
-uncertain ones for you to settle on a small web page. Claude makes the calls, following rules you write in
-plain language. It also runs for free, with a model on your own machine or with no model at all; see
-[Who decides](#who-decides).
+uncertain ones for you to settle on a small web page. You choose who makes the calls: free rules on ratings
+and genres (what the setup page starts with), a model on your own machine or a free AI service, or Claude,
+following rules you write in plain language; see [Who decides](#who-decides).
 
 It starts in preview: it lists what it would do and changes nothing on your server until you switch it to
-live. The setup page picks the free Simple rules unless you choose Claude, and with Claude it stops at a
-monthly budget you set (US$1 unless you change it).
+live. With Claude it stops at a monthly budget you set (US$1 unless you change it).
 
 <img src="docs/images/decide.png" width="520" alt="Curator's page: three titles waiting, each with a For kids and a Not for kids button">
 
