@@ -265,8 +265,8 @@ page:
 | `PAGE_URL` | optional: the decide page's address as you open it, for the link in the email |
 
 All of the first five except the port are needed; with one missing, no email is sent. The day is **Weekly
-email on** on the **Advanced** step of the Settings page (or `REPORT_WEEKDAY`, Monday = 0, Sunday = 6). The
-email goes out after that day's nightly run.
+email on** on the **Advanced** step of the Settings page, shown there once these settings are in and Curator
+has restarted (or `REPORT_WEEKDAY`, Monday = 0, Sunday = 6). The email goes out after that day's nightly run.
 
 **Check it worked.** Send one now: press **Send a test email** on the Tools page (the button is there once
 the email settings are), or run:

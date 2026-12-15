@@ -10,7 +10,8 @@ new tab, so your answers stay where they are. Once you have picked your media se
 links are about that server: where its key is, how to add a library in it, how to restrict an account.
 
 The Radarr and Sonarr, Options and Advanced steps are optional and have a **Skip this step** button beside Continue. Skipping tests nothing
-and leaves the step as it is; you can fill it in later from Settings.
+and leaves the step as it is; you can fill it in later from Settings. Options gets its button once a time
+zone is chosen (see [6. Options](#6-options)).
 
 The pictures show made-up addresses. Yours will be the addresses of your own servers.
 
@@ -38,8 +39,8 @@ made yourself, Curator has to be given that certificate first:
 <img src="images/setup-libraries.png" width="560" alt="Step 2: four lists to pick the main and kids libraries">
 
 Curator lists the libraries it found. Pick the main and the kids library for movies and for TV. The two
-kids libraries have to exist already; if one is missing, add it on your media server and press
-**Look again**.
+kids libraries have to exist already. If no library looks like a kids one, the page lists the steps to make
+it on your server; do them there and press **Look again**.
 
 ## 3. Radarr and Sonarr
 
@@ -72,8 +73,8 @@ it is, and change your mind later in Settings. The page shows only the part that
   answer, ask Claude instead** to have Claude take the titles the model misses (down, busy, over its limit);
   the page then asks for an Anthropic API key and a monthly budget, as for Claude.
 - **Claude**: an Anthropic API key (you can add it later) and a monthly budget. If you run a gateway that
-  speaks the Anthropic API, give its address (and key) under **Claude address**: Curator asks it first and
-  the API when it fails.
+  speaks the Anthropic API, tick **I run a gateway of my own** and give its address (and key): Curator asks
+  it first and the API when it fails. Most people leave it unticked.
 
 With a model or Claude, the page also asks how old the children are.
 
@@ -83,9 +84,16 @@ The README explains the three under [Who decides](../README.md#who-decides).
 
 <img src="images/setup-options.png" width="560" alt="Step 6: time zone, run time, page password and optional keys">
 
-Your time zone, when the nightly run happens, and a password for Curator's page. Set a password if anyone
-else on your network could open the page: at least 10 characters, typed twice. Without one, the page asks
-for a code from Curator's log instead. The other boxes are optional:
+Your time zone, when the nightly run happens, and a password for Curator's page.
+
+The time zone box starts empty if Curator's container is on UTC or has no time zone of its own (the example
+Compose files start on UTC). Start typing a city and pick yours; this step has no **Skip this step** button
+until you have. Type `UTC` to keep UTC. A container given its own time zone, like Unraid's, starts on that.
+
+Set a password if anyone else on your network could open the page: at least 10 characters, typed twice.
+Without one, the page asks for a code from Curator's log instead, a new one each time Curator starts. That
+includes right after this setup: the code it asks for then is on a line that starts with `page code:`, not
+the setup code. The other boxes are optional:
 
 - **Write parent tips into the summaries** (not shown with Simple, which writes no tips): see [Parent tips](features.md#parent-tips).
 - **TMDb API key** (not shown with Simple): adds keywords to what Claude or your model is told about a title.
@@ -110,8 +118,8 @@ is on this step. A setting that would do nothing in your setup isn't shown:
   in one night. Anything over a limit waits for the next night. Each is shown only where it applies: moves and
   re-matches with Radarr or Sonarr, new logos with Claude. On Plex this step also has the minutes between
   leak sweeps and the days of watch history for Most Watched.
-- **Weekly email on**: the day of the weekly email. The email itself is set up separately; see
-  [The weekly email](features.md#the-weekly-email).
+- **Weekly email on**: the day of the weekly email. Shown only once the email itself is set up, which is
+  done outside this page; see [The weekly email](features.md#the-weekly-email).
 
 ## 8. Check and save
 

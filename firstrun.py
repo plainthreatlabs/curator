@@ -71,11 +71,25 @@ LIMITS = (
 
 def works(w, needs):
     """Whether a setting that needs `needs` does anything in this setup, so the page shows and saves it:
-    None (always), "plex", "model" (Claude or another model, not the Simple rules), "claude", or "arr" (Radarr or
-    Sonarr set up). test_firstrun tries every server and choice, so a setting shown where it does nothing fails."""
+    None (always), "plex", "model" (Claude or another model, not the Simple rules), "claude", "arr" (Radarr or
+    Sonarr set up) or "email" (the email settings, which are not on these pages, are all there). test_firstrun
+    tries every server and choice, so a setting shown where it does nothing fails."""
     judge = w.val("JUDGE", "claude")
     return {None: True, "plex": w.kind == "plex", "model": judge in ("claude", "llm"), "claude": judge == "claude",
-            "arr": any(w.val(f"{name.upper()}_URL") for name, *_ in ARRS)}[needs]
+            "arr": any(w.val(f"{name.upper()}_URL") for name, *_ in ARRS),
+            "email": all(w.env.get(k) for k in ("SMTP_HOST", "SMTP_USER", "SMTP_PASS", "REPORT_TO"))}[needs]
+
+
+# What a container gives when nobody chose a time zone: the example Compose files' Etc/UTC, or no TZ at all. Typed
+# on the page, UTC is an answer like any other; only given by the container, it isn't, so the nightly run never
+# lands at 02:15 UTC (the evening in the Americas) without someone choosing it.
+UTC_NAMES = frozenset({"", "UTC", "Etc/UTC", "UCT", "Etc/UCT", "GMT", "Etc/GMT", "Universal", "Etc/Universal",
+                       "Zulu", "Etc/Zulu"})
+
+
+def tz_unpicked(w):
+    """True while no time zone has been chosen: the page saved none, and the container's is UTC or unset."""
+    return "TZ" not in w.v and w.env.get("TZ", "") in UTC_NAMES
 
 
 def has_model(w):
@@ -605,7 +619,8 @@ class Wizard:
                 self.v["LLM_KEY"] = key
             self.v["LLM_FALLBACK"] = "off"
             if form.get("llm_fallback"):
-                if not (form.get("key", "").strip() or self.val("ANTHROPIC_API_KEY") or form.get("claude_url", "").strip()):
+                if not (form.get("key", "").strip() or self.val("ANTHROPIC_API_KEY")
+                        or (form.get("gateway") and form.get("claude_url", "").strip())):
                     raise Problem("Claude can stand in only with an Anthropic API key. Paste one, or untick the box.")
                 self.claude_key(form)
                 self.v["LLM_FALLBACK"] = "claude"
@@ -642,7 +657,9 @@ class Wizard:
         self.v["MONTHLY_BUDGET_USD"] = f"{budget:.2f}"
         if "claude_url" not in form:        # a form without the field changes nothing
             return
-        url = form["claude_url"].strip()
+        # The address counts only while its tick box is ticked: unticking it removes the gateway, whatever the
+        # hidden box still holds.
+        url = form["claude_url"].strip() if form.get("gateway") else ""
         if not url:
             self.v.update({"CLAUDE_URL": "", "CLAUDE_URL_KEY": ""})
             return
@@ -653,7 +670,11 @@ class Wizard:
         self.v.update({"CLAUDE_URL": url, "CLAUDE_URL_KEY": gkey})
 
     def options(self, form):
-        tz = form.get("tz", "").strip() or "UTC"
+        tz = form.get("tz", "").strip()
+        if not tz and tz_unpicked(self):
+            raise Problem("Choose your time zone: start typing a city, like <code>America/Chicago</code> or "
+                          "<code>Europe/Berlin</code>. Type <code>UTC</code> to keep UTC.")
+        tz = tz or self.val("TZ") or "UTC"
         try:
             zoneinfo.ZoneInfo(tz)
         except Exception:
@@ -705,13 +726,14 @@ class Wizard:
             if not text.isdigit() or not low <= int(text) <= high:
                 raise Problem(f"&ldquo;{esc(label)}&rdquo; is a whole number from {low} to {high}.")
             chosen[key] = str(int(text))
-        day = form.get("REPORT_WEEKDAY", "6")
-        if day not in map(str, range(7)):
-            raise Problem("Choose the day for the weekly email.")
+        if works(self, "email"):
+            chosen["REPORT_WEEKDAY"] = form.get("REPORT_WEEKDAY", "6")
+            if chosen["REPORT_WEEKDAY"] not in map(str, range(7)):
+                raise Problem("Choose the day for the weekly email.")
         labels = form.get("AGE_LABELS") or self.val("AGE_LABELS", "preview")
         if labels not in dict(AGE_MODES):
             raise Problem("Choose what to do about the age labels.")
-        self.v.update(chosen, REPORT_WEEKDAY=day, AGE_LABELS=labels)
+        self.v.update(chosen, AGE_LABELS=labels)
         self.done.add("advanced")
         return "review"
 
@@ -719,14 +741,20 @@ class Wizard:
         """Go on without answering an optional step. What is saved or set already stays, and nothing is tested."""
         if step not in SKIPS:
             raise Problem("This step needs an answer.")
+        if not self.can_skip(step):
+            raise Problem("Choose your time zone first. Then the rest of this step can stay as it is.")
         if step == "advanced":
             # Saved as shown, not left out: unset, Curator's own start for the two checks on Plex is live, and
             # the page promises preview.
             shown = ([(c[0], "preview") for c in checks(self)] + [(lim[0], str(lim[3])) for lim in limits(self)]
-                     + [("REPORT_WEEKDAY", "6")])
+                     + ([("REPORT_WEEKDAY", "6")] if works(self, "email") else []))
             return self.advanced({k: self.val(k, default) for k, default in shown})
         self.done.add(step)
         return "advanced" if step == "options" else "folders" if self.roots and "folders" not in self.done else "claude"
+
+    def can_skip(self, step):
+        """Whether the step has a Skip button now: Options has none until a time zone is chosen."""
+        return step in SKIPS and not (step == "options" and tz_unpicked(self))
 
     def ready(self):
         return {"server", "libraries"} <= self.done and ("folders" in self.done or not self.roots)
@@ -794,6 +822,8 @@ CSS += "".join(f"form.s:has(select[name=llm_service] option[value={k}]:checked) 
 # Under "a model", Claude's key and budget show only once its tick box asks Claude to stand in.
 CSS += ("form.s:has(select[name=judge] option[value=llm]:checked):not(:has(input[name=llm_fallback]:checked))"
         " .fb{display:none}")
+GATEWAY_CSS = "form.s:not(:has(input[name=gateway]:checked)) .gw{display:none}"
+CSS += GATEWAY_CSS
 CSS += ".j .pick label{font-weight:400;padding:7px 12px}"
 
 
@@ -837,7 +867,7 @@ def form_page(w, step, inner, button, error="", extra=""):
         f'<a href="{w.home}?step={s}"{CURRENT_STEP if s == step else ""}>{esc(TITLES[s])}</a>'
         if s == step or s in w.done or (s == "review" and w.ready_to_save())
         else f"<span>{esc(TITLES[s])}</span>" for s in shown) + "</nav>"
-    if step in SKIPS and not w.settings:    # on the Settings page the line of steps at the top does this
+    if w.can_skip(step) and not w.settings:     # on the Settings page the line of steps at the top does this
         extra += SKIP
     body = (w.menu + trail + f'<div class="dg">{guide(step, "Guide to this step")}</div>'
             + ("" if writable(w.data_dir) else pk.banner(UNWRITABLE, "error"))
@@ -850,6 +880,28 @@ def form_page(w, step, inner, button, error="", extra=""):
 
 
 CURRENT_STEP = ' aria-current="step"'
+
+
+def kids_steps(w):
+    """On the libraries step, when no library looks like a kids one (guess), how to make it on the picked server,
+    so nobody has to leave the page to find out. "" when both kids libraries are there."""
+    missing = [what for key, what in (("KIDS_MOVIES_LIBRARY", "movies"), ("KIDS_TV_LIBRARY", "TV"))
+               if not guess(w.libraries)[key]]
+    if not missing:
+        return ""
+    name = KINDS[w.kind][0].name
+    if w.kind == "plex":
+        steps = ("Make a folder named <code>_Kids</code> inside your movies folder and another inside your TV folder.",
+                 f"Add each one in {name} as a library of its own, such as Kids Movies and Kids TV.",
+                 "Have the main libraries skip <code>_Kids</code>: a <code>.plexignore</code> file in each main folder, "
+                 "and partial scans off." + guide("layout", "The lines to put in it"))
+    else:
+        steps = ("Make a <code>Kids Movies</code> folder beside your movies folder and a <code>Kids TV</code> folder "
+                 "beside your TV folder, on the same disk. They can start empty.",
+                 f"Add each one in {name} as a library of its own.")
+    return (f'<div class="hint lead"><b>No library here looks like a kids library for {" or ".join(missing)}.</b> '
+            "If you don't have one yet:<ol>" + "".join(f"<li>{s}</li>" for s in steps)
+            + "</ol>Then press Look again. If yours has another name, pick it below.</div>")
 
 
 def render(w, step, error="", form=None):
@@ -877,6 +929,7 @@ def render(w, step, error="", form=None):
                  "which. The kids libraries have to exist already; if one is missing, add it in "
                  f"{name}, then press Look again.{helplink(w.kind, 'library', f'Adding a library in {name}')}"
                  f"{guide('layout', 'The folder layout')}</div>"
+                 + kids_steps(w)
                  + "".join(choose(label, k, w.libraries, form.get(k, w.v.get(k, ""))) for k, label in LIBS))
         return form_page(w, step, inner, "Continue", error,
                          '<button name="again" value="1">Look again</button>')
@@ -969,17 +1022,21 @@ def render(w, step, error="", form=None):
                           "nothing to Claude. Needed now when Claude stands in for the model. Make a key just for "
                           "Curator at console.anthropic.com and set a spend limit on it there.",
                           "password", keep=have)
-                  + field("Claude address (optional)", "claude_url",
-                          form.get("claude_url", w.val("CLAUDE_URL")),
-                          "Only for a gateway of your own that speaks the Anthropic API. Curator asks it first, "
-                          "and the Anthropic API with the key above when it fails. Leave empty to use the API only.",
-                          placeholder="http://gateway.example.com:8000")
-                  + field("Its key", "claude_url_key", "", "If the gateway wants one.", "password",
-                          keep=bool(w.v.get("CLAUDE_URL_KEY")))
                   + field("Monthly budget for Claude, in US dollars", "budget",
                           form.get("budget", w.v.get("MONTHLY_BUDGET_USD", "1.00")),
                           "Curator stops asking Claude for the month when this is reached. A library of a few "
-                          "thousand titles usually costs well under a dollar to sort."))
+                          "thousand titles usually costs well under a dollar to sort.")
+                  # For the few who run a gateway: one tick box, and its two boxes only once it is ticked (GATEWAY_CSS)
+                  + tick("I run a gateway of my own that speaks the Anthropic API", "gateway",
+                         form.get("gateway") if form else bool(w.val("CLAUDE_URL")),
+                         "Most people leave this unticked.")
+                  + '<div class="gw">'
+                  + field("Its address", "claude_url", form.get("claude_url", w.val("CLAUDE_URL")),
+                          "Curator asks it first, and the Anthropic API with the key above when it fails.",
+                          placeholder="http://gateway.example.com:8000")
+                  + field("Its key", "claude_url_key", "", "If the gateway wants one.", "password",
+                          keep=bool(w.v.get("CLAUDE_URL_KEY")))
+                  + "</div>")
         inner = (pick("Who decides which titles are for kids?", "judge", JUDGES.items(), form.get("judge") or first_judge(w),
                       "Simple works right away and costs nothing. You can change this later in Settings."
                       + guide("judge", "Compare the three"))
@@ -995,13 +1052,17 @@ def render(w, step, error="", form=None):
         inner = (field("Password for Curator's page", "password", "",
                        "Recommended. At least 10 characters. The page then asks for a login: user <code>"
                        + esc(w.val("PAGE_USER", "curator")) + "</code> and this password. Without one, the page "
-                       "asks for a code from Curator's log, new each time it starts." + (" A password set in <code>.env</code> is in use; one "
+                       "asks for a code from Curator's log, new each time it starts, so again right after this "
+                       "setup." + (" A password set in <code>.env</code> is in use; one "
                        "given here takes its place." if w.env.get("PAGE_PASSWORD") and not have else "") + guide("password"),
                        "password", keep=have)
                  + field("The password again", "password2", "", kind="password")
                  + (tick("Remove the saved password", "password_off", form.get("password_off")) if have else "")
-                 + field("Time zone", "tz", form.get("tz", w.val("TZ", "UTC")), "For the run time and the times in "
-                         "the log. Start typing a city.", placeholder="America/Chicago", more=' list="zones"')
+                 + field("Time zone", "tz", form.get("tz", "" if tz_unpicked(w) else w.val("TZ", "UTC")),
+                         "For the run time and the times in the log. Start typing a city."
+                         + (" Curator's clock is on UTC until you choose, so a run at 02:15 would come in the "
+                            "evening in the Americas. Type <code>UTC</code> to keep it." if tz_unpicked(w) else ""),
+                         placeholder="America/Chicago", more=' list="zones"')
                  + f'<datalist id="zones">{zones}</datalist>'
                  + field("Nightly run at", "run_at", form.get("run_at", w.val("RUN_AT", "02:15")),
                          "24-hour clock, in that time zone.", placeholder="02:15"))
@@ -1046,10 +1107,10 @@ def render(w, step, error="", form=None):
         inner += "".join(field(label.replace("Claude", who), key, form.get(key, w.val(key, str(default))),
                                hint + (guide(key) if key in GUIDES else ""))
                          for key, label, hint, default, _, _, _ in limits(w))
-        inner += pick("Weekly email on", "REPORT_WEEKDAY", [(str(i), d) for i, d in enumerate(DAYS)],
-                      form.get("REPORT_WEEKDAY", w.val("REPORT_WEEKDAY", "6")),
-                      "Only sent when the email settings are set; they are not on this page."
-                      + guide("email", "Set up the email"))
+        if works(w, "email"):
+            inner += pick("Weekly email on", "REPORT_WEEKDAY", [(str(i), d) for i, d in enumerate(DAYS)],
+                          form.get("REPORT_WEEKDAY", w.val("REPORT_WEEKDAY", "6")),
+                          "The email settings themselves are not on this page." + guide("email", "About the email"))
         return form_page(w, step, inner, "Continue", error)
     # review
     name = KINDS[w.kind][0].name
@@ -1078,7 +1139,7 @@ def render(w, step, error="", form=None):
                  ("Monthly budget", f'${w.v.get("MONTHLY_BUDGET_USD", "1.00")}', "claude")]
     rows += [
              ("Page password", "saved" if w.v.get("PAGE_PASSWORD_HASH") else "set in .env" if w.env.get("PAGE_PASSWORD")
-              else "none: the page asks for a code from the log", "options"),
+              else "none: the page asks for a new code from the log at every start", "options"),
              ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}', "options")]
     model = has_model(w)
     if model:
@@ -1125,22 +1186,30 @@ def code_page(settings=False, error="", page=False):
                    sub=f"Enter the {what.lower()} code to {'go on' if settings else 'begin'}", css=CSS, width=680)
 
 
-def done_page(settings=False, judge="claude"):
-    """The page after Save. Only Claude or a model leaves a preview.jsonl (the rules send nothing anywhere)."""
+def done_page(settings=False, judge="claude", login=True):
+    """The page after Save. Only Claude or a model leaves a preview.jsonl (the rules send nothing anywhere).
+    `login`: a page password is set. Without one the restarted Curator asks for a new code from its log, which
+    surprises someone who has just typed one, so the page says so and stays up long enough to be read."""
     sent = ("" if judge == "rules" else
             " <code>preview.jsonl</code> in Curator's data folder holds exactly what would be sent to "
             + ("Claude." if judge == "claude" else "the model."))
+    code = ("" if login else
+            '<p><b>Curator\'s page has no password</b>, so after the restart it asks for a new code from the log: '
+            "a line that starts with <code>page code:</code>, not the setup code. It asks again after every "
+            "restart. To sign in with a password instead, set one under <b>Settings</b>, <b>Options</b>.</p>")
+    refresh = "8;url=/" if login else "20;url=/"
     if settings:
         body = (pk.banner("Saved. Curator is restarting with the new settings.", "ok")
-                + "<p>This page goes back to Curator's page in a few seconds.</p>")
-        return pk.page("Curator settings", body, sub="Done", css=CSS, width=680, refresh="8;url=/")
+                + "<p>This page goes back to Curator's page in a few seconds.</p>" + code)
+        return pk.page("Curator settings", body, sub="Done", css=CSS, width=680, refresh=refresh)
     body = (pk.banner("Saved. Curator is restarting in preview mode.", "ok")
+            + code
             + "<p>This page turns into the decide page in a few seconds. Next:</p><ol>"
               "<li>Run a preview now: open <b>Tools</b> at the top of Curator's page and press <b>Run now</b>.</li>"
               f"<li>Read the log on the Tools page: it lists what each title would get.{sent}</li>"
               "<li>When it looks right, go live under <b>Going live</b> on the Tools page, one step at a time.</li></ol>"
               "<p>To change an answer later, open <b>Settings</b> at the top of Curator's page.</p>")
-    return pk.page("Set up Curator", body, sub="Done", css=CSS, width=680, refresh="8;url=/")
+    return pk.page("Set up Curator", body, sub="Done", css=CSS, width=680, refresh=refresh)
 
 
 # ---------------------------------------------------------------- serving it
@@ -1246,7 +1315,8 @@ class Flow:
                         if self.guard:
                             self.guard.release()
                         raise
-                    h.reply(200, done_page(self.settings, w.val("JUDGE", "claude")), pk.HTML)
+                    login = bool(w.v.get("PAGE_PASSWORD_HASH") or w.env.get("PAGE_PASSWORD"))   # as curator.PAGE_LOGIN
+                    h.reply(200, done_page(self.settings, w.val("JUDGE", "claude"), login), pk.HTML)
                     self.finished.set()
                     return
                 if step != "server" and "server" not in w.done:

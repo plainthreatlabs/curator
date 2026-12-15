@@ -17,6 +17,10 @@ import urllib.error
 import firstrun as fr
 
 
+# The email settings, which are set outside the setup page; with all four, the weekly email can be sent.
+MAIL = {"SMTP_HOST": "smtp.example.com", "SMTP_USER": "u", "SMTP_PASS": "p", "REPORT_TO": "parent@example.com"}
+
+
 def http_error(code):
     return urllib.error.HTTPError("http://x", code, "", {}, None)
 
@@ -149,7 +153,9 @@ class Steps(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
-        self.w = fr.Wizard(self.dir.name, "claude-haiku-5-5")
+        # A container with a time zone of its own, as the Unraid template asks for. Without one the Options step
+        # insists on a choice (test_the_time_zone_has_to_be_chosen).
+        self.w = fr.Wizard(self.dir.name, "claude-haiku-5-5", {"TZ": "Europe/Berlin"})
         names = ("check_server", "check_arr", "check_claude", "check_tmdb", "check_tautulli", "check_llm", "check_gateway")
         real = [getattr(fr, n) for n in names]
         self.addCleanup(lambda: [setattr(fr, n, r) for n, r in zip(names, real)])
@@ -213,7 +219,8 @@ class Steps(unittest.TestCase):
         self.assertEqual(self.w.skip("advanced"), "review")
         # what is shown is saved as shown: the logo check on preview, as Curator starts it when left out. Without
         # Radarr or Sonarr the match check and the moves do nothing, so they are neither shown nor saved.
-        self.assertEqual([self.w.v[k] for k in ("LOGO_CHECK", "REPORT_WEEKDAY")], ["preview", "6"])
+        self.assertEqual(self.w.v["LOGO_CHECK"], "preview")
+        self.assertNotIn("REPORT_WEEKDAY", self.w.v)                          # no email settings: the day does nothing
         self.assertFalse({"MATCH_FIX", "MAX_MOVES_PER_RUN", "MAX_MATCH_FIXES_PER_RUN"} & set(self.w.v))
         self.assertLessEqual(set(fr.SKIPS), self.w.done)
         for step in (s for s in fr.STEPS if s != "folders"):                  # no Radarr or Sonarr: no folders step
@@ -327,23 +334,34 @@ class Steps(unittest.TestCase):
 
     def test_a_claude_address(self):
         self.server()
-        self.w.claude({"claude_url": " gw.example.com:8000/ ", "claude_url_key": " gk "})
+        page = fr.render(self.w, "claude")                                  # most people have none: one tick box,
+        self.assertIn('name="gateway" value="1">', page)                    # unticked, and its boxes folded away
+        self.assertIn(fr.GATEWAY_CSS, fr.CSS)
+        gw = {"gateway": "1"}
+        self.w.claude({**gw, "claude_url": " gw.example.com:8000/ ", "claude_url_key": " gk "})
         self.assertEqual(self.asked[-1], ("gateway", "http://gw.example.com:8000", "gk"))    # tested before it is saved
         self.assertEqual((self.w.v["CLAUDE_URL"], self.w.v["CLAUDE_URL_KEY"]), ("http://gw.example.com:8000", "gk"))
         self.assertIn("http://gw.example.com:8000 first, then the API", fr.render(self.w, "review"))
         page = fr.render(self.w, "claude")
         self.assertIn('value="http://gw.example.com:8000"', page)
+        self.assertIn('name="gateway" value="1" checked', page)            # a saved address opens it ticked
         self.assertNotIn('value="gk"', page)                              # a key is never shown
-        self.w.claude({"claude_url": "http://gw.example.com:8000"})          # the saved key, for the same address
+        self.w.claude({**gw, "claude_url": "http://gw.example.com:8000"})    # the saved key, for the same address
         self.assertEqual(self.asked[-1], ("gateway", "http://gw.example.com:8000", "gk"))
-        self.w.claude({"claude_url": "http://other.example.com:8000"})       # never sent to another address
+        self.w.claude({**gw, "claude_url": "http://other.example.com:8000"})  # never sent to another address
         self.assertEqual(self.asked[-1], ("gateway", "http://other.example.com:8000", ""))
         with self.assertRaises(fr.Problem):
-            self.w.claude({"claude_url": "ftp://x"})
-        self.w.claude({"claude_url": ""})                                     # emptied: the API only
+            self.w.claude({**gw, "claude_url": "ftp://x"})
+        self.w.claude({**gw, "claude_url": ""})                               # emptied: the API only
         self.assertEqual((self.w.v["CLAUDE_URL"], self.w.v["CLAUDE_URL_KEY"]), ("", ""))
+        self.w.claude({**gw, "claude_url": "http://gw.example.com:8000"})
+        calls = len(self.asked)
+        self.w.claude({"claude_url": "http://gw.example.com:8000"})          # unticked: removed, whatever the box holds
+        self.assertEqual((self.w.v["CLAUDE_URL"], len(self.asked)), ("", calls))
         own = {"judge": "llm", "llm_url": "ollama.example.com:11434/v1", "llm_model": "llama3.2:3b", "llm_fallback": "1"}
-        self.w.claude({**own, "claude_url": "http://gw.example.com:8000"})   # an address alone lets Claude stand in
+        with self.assertRaises(fr.Problem):                                   # an address in an unticked box is no address
+            self.w.claude({**own, "claude_url": "http://gw.example.com:8000"})
+        self.w.claude({**own, **gw, "claude_url": "http://gw.example.com:8000"})   # an address alone lets Claude stand in
         self.assertEqual(self.w.v["LLM_FALLBACK"], "claude")
 
     def test_claude_can_stand_in_for_the_model(self):
@@ -452,7 +470,7 @@ class Steps(unittest.TestCase):
             with self.assertRaises(fr.Problem):
                 self.w.options(bad)
         self.assertEqual(self.w.options({}), "advanced")                              # everything left as it is
-        self.assertEqual((self.w.v["TZ"], self.w.v["RUN_AT"], self.w.v["PARENT_NOTES"]), ("UTC", "02:15", "0"))
+        self.assertEqual((self.w.v["TZ"], self.w.v["RUN_AT"], self.w.v["PARENT_NOTES"]), ("Europe/Berlin", "02:15", "0"))
         self.assertNotIn("PAGE_PASSWORD_HASH", self.w.v)
         self.w.options({"tz": "Europe/Berlin", "run_at": "3:05", "password": "long enough", "password2": "long enough", "notes": "1", "tmdb": " t1 ",
                         "tautulli_url": "tautulli.example.com:8181", "tautulli_key": "tk"})
@@ -468,6 +486,82 @@ class Steps(unittest.TestCase):
         self.w.options({"password_off": "1", "password": "abc", "tmdb_off": "1"})     # stray text in a box: still removed
         self.assertNotIn("PAGE_PASSWORD_HASH", self.w.v)
         self.assertEqual((self.w.v["TMDB_KEY"], self.w.v["TAUTULLI_URL"], self.w.v["TAUTULLI_KEY"]), ("", "", ""))
+
+    def test_the_time_zone_has_to_be_chosen(self):
+        """A container on UTC or with no TZ (the example Compose files) hasn't chosen one: the Options step starts
+        empty, says why, has no Skip, and goes on only with a zone typed, UTC included."""
+        for env in ({}, {"TZ": "Etc/UTC"}, {"TZ": "UTC"}):
+            with self.subTest(env=env):
+                self.w = fr.Wizard(self.dir.name, "m", env)
+                self.server("plex")
+                page = fr.render(self.w, "options")
+                self.assertIn('name="tz" value=""', page)
+                self.assertIn("clock is on UTC until you choose", page)
+                self.assertNotIn('name="skip"', page)
+                with self.assertRaises(fr.Problem):
+                    self.w.skip("options")
+                with self.assertRaises(fr.Problem) as c:
+                    self.w.options({"run_at": "03:00"})
+                self.assertIn("Choose your time zone", str(c.exception))
+                self.assertNotIn("options", self.w.done)
+                self.assertEqual(self.w.options({"tz": "UTC"}), "advanced")      # typed, UTC is an answer
+                self.assertEqual(self.w.v["TZ"], "UTC")
+                page = fr.render(self.w, "options")
+                self.assertIn('name="tz" value="UTC"', page)
+                self.assertNotIn("clock is on UTC", page)
+                self.assertIn('name="skip"', page)                               # chosen once: Skip is back
+                self.assertEqual(self.w.skip("options"), "advanced")
+        flow = fr.Flow(lambda: fr.Wizard(self.dir.name, "m", {"TZ": "Etc/UTC"}))      # through the page as well
+        flow.wizard().kind, flow.wizard().done = "plex", {"server", "libraries", "arr", "claude"}
+        p = Page()
+        flow.post(p, "/setup/options", {"skip": "1"})
+        self.assertIn("Choose your time zone first", p.sent[1])
+        self.w = fr.Wizard(self.dir.name, "m", {"TZ": "America/Chicago"})       # a zone of its own counts as chosen
+        self.server("plex")
+        self.assertIn('name="tz" value="America/Chicago"', fr.render(self.w, "options"))
+        self.assertEqual(self.w.skip("options"), "advanced")
+
+    def test_the_done_page_says_a_new_code_comes_without_a_password(self):
+        """Without a page password, the restarted Curator asks for a new code from the log; the page after Save
+        says so, and stays up long enough to be read. With one, it says nothing of the kind."""
+        self.assertIn("page code:", fr.done_page(login=False))
+        self.assertIn("page code:", fr.done_page(True, login=False))
+        self.assertIn('content="20;url=/"', fr.done_page(login=False))
+        for page in (fr.done_page(), fr.done_page(True)):
+            self.assertNotIn("page code:", page)
+            self.assertIn('content="8;url=/"', page)
+        for password, said in (({}, True), ({"password": "long enough", "password2": "long enough"}, False)):
+            self.w = fr.Wizard(self.dir.name, "m", {"TZ": "Europe/Berlin"})
+            self.server()
+            self.w.libraries_step(dict(zip((k for k, _ in fr.LIBS), ("Movies", "Kids Movies", "TV Shows", "Kids TV"))))
+            self.w.arr({})
+            self.w.claude({"budget": "1"})
+            self.w.options(password)
+            self.w.advanced({"LOGO_CHECK": "preview"})
+            p = Page()
+            fr.Flow(lambda: self.w).post(p, "/setup/review", {})
+            self.assertIn("restarting in preview", p.sent[1])
+            self.assertEqual("page code:" in p.sent[1], said, password)
+            self.assertEqual("new code from the log at every start" in fr.render(self.w, "review"), said, password)
+
+    def test_a_missing_kids_library_is_explained_on_the_page(self):
+        """When no library looks like a kids one, the libraries step says how to make it on that server."""
+        fr.check_server = lambda kind, url, key: ["Movies", "Music", "TV Shows"]
+        self.server("plex")
+        page = fr.render(self.w, "libraries")
+        self.assertIn("looks like a kids library for movies or TV", page)
+        self.assertIn(".plexignore", page)
+        self.assertIn(fr.guide("layout", "The lines to put in it"), page)
+        self.server("jellyfin")
+        page = fr.render(self.w, "libraries")
+        self.assertIn("beside your movies folder", page)
+        self.assertNotIn(".plexignore", page)
+        fr.check_server = lambda kind, url, key: ["Kids Movies", "Movies", "TV Shows"]
+        self.server("emby")
+        self.assertIn("looks like a kids library for TV.", fr.render(self.w, "libraries"))
+        fr.check_server = lambda kind, url, key: list(self.LIBS)
+        self.server("plex")
+        self.assertNotIn("looks like a kids library", fr.render(self.w, "libraries"))
 
     def test_age_groups(self):
         self.server("jellyfin")
@@ -492,6 +586,7 @@ class Steps(unittest.TestCase):
     def test_guide_links(self):
         """Every step links to its part of the setup guide, and the settings with a guide of their own link to
         it. The links open in a new tab and never hand this page to the other one."""
+        self.w.env.update(MAIL)
         self.server("plex")
         self.w.arr({"radarr_url": "http://radarr.example.com:7878", "radarr_key": "k"})
         self.w.options({"age_groups": "4,7"})
@@ -541,22 +636,23 @@ class Steps(unittest.TestCase):
              "MAX_CALLS_PER_RUN": ("advanced", "model"), "MAX_MOVES_PER_RUN": ("advanced", "arr"),
              "MAX_MATCH_FIXES_PER_RUN": ("advanced", "arr"), "MAX_LOGO_FIXES_PER_RUN": ("advanced", "claude"),
              "SWEEP_MINUTES": ("advanced", "plex"), "WATCH_DAYS": ("advanced", "plex"),
-             "REPORT_WEEKDAY": ("advanced", None)}
+             "REPORT_WEEKDAY": ("advanced", "email")}
     # The review's line for a setting that only works somewhere: (text on the review, what it needs).
     REVIEW = (("parent tips", "model"), ("tmdb key", "model"), ("tautulli", "plex"), ("logo check", "claude"),
               ("match check", "arr"))
 
     def test_every_field_only_where_it_works(self):
-        """Every server, every choice of who decides, with and without Radarr/Sonarr: the Options and Advanced
-        steps show exactly the fields that do something there, a field sent anyway is not saved, and the review
-        lists only what works."""
-        for kind, judge, arr in itertools.product(fr.KINDS, ("rules", "llm", "claude"), (False, True)):
-            with self.subTest(kind=kind, judge=judge, arr=arr):
-                w = fr.Wizard(self.dir.name, "m")
+        """Every server, every choice of who decides, with and without Radarr/Sonarr and the email settings: the
+        Options and Advanced steps show exactly the fields that do something there, a field sent anyway is not
+        saved, and the review lists only what works."""
+        for kind, judge, arr, mail in itertools.product(fr.KINDS, ("rules", "llm", "claude"), (False, True), (False, True)):
+            with self.subTest(kind=kind, judge=judge, arr=arr, mail=mail):
+                w = fr.Wizard(self.dir.name, "m", {"TZ": "Europe/Berlin", **(MAIL if mail else {})})
                 w.kind = kind
                 w.v = {"JUDGE": judge, "AGE_GROUPS": "4,7", "TMDB_KEY": "t", "PAGE_PASSWORD_HASH": "h",
                        **({"RADARR_URL": "http://radarr.example.com:7878"} if arr else {})}
-                ok = {None: True, "plex": kind == "plex", "model": judge != "rules", "claude": judge == "claude", "arr": arr}
+                ok = {None: True, "plex": kind == "plex", "model": judge != "rules", "claude": judge == "claude", "arr": arr,
+                      "email": mail}
                 for step in ("options", "advanced"):
                     shown = set(re.findall(r'<(?:input|select|textarea)\b[^>]*\bname="([^"]+)"', fr.render(w, step)))
                     self.assertEqual(shown - set(self.WHERE), set(), f"{step}: add these to WHERE, saying where they work")
@@ -588,6 +684,7 @@ class Steps(unittest.TestCase):
         self.assertNotIn("Extras", fr.render(self.w, "options"))  # nothing under it on Jellyfin with Simple
 
     def test_advanced_step(self):
+        self.w.env.update(MAIL)                                       # the weekly email's day is asked only then
         self.server("plex")
         self.w.v["RADARR_URL"] = "http://radarr.example.com:7878"     # the match check needs Radarr or Sonarr
         good = {"MATCH_FIX": "preview", "LOGO_CHECK": "off"}
