@@ -332,6 +332,9 @@ class Steps(unittest.TestCase):
             raise OSError("refused")
         fr.fetch = broken
         self.assertIsNone(CHECK_FOLDER("http://r.example.com:7878", "rk", "/media/Movies/_Kids"))
+        fr.fetch = None         # neither is asked about: a Windows Radarr, and a folder its listing hides
+        self.assertIsNone(CHECK_FOLDER("http://r.example.com:7878", "rk", "D:\\Media\\Kids"))
+        self.assertIsNone(CHECK_FOLDER("http://r.example.com:7878", "rk", "/media/Movies/.kids"))
 
     def test_no_root_folder_is_explained(self):
         self.server()
@@ -627,6 +630,23 @@ class Steps(unittest.TestCase):
         self.assertEqual(self.asked, [("plex", "http://plex.example.com:32400", "typed-token")])
         self.w.server({"kind": "jellyfin", "url": "jf.example.com:8096", "key": "k"})   # no Plex, no plex.tv
 
+    def test_a_sign_in_that_ran_out_lets_the_saved_token_work_again(self):
+        """On Settings: Sign in with Plex pressed and never finished. Once plex.tv has dropped the code, Test and
+        continue says so once, then goes on with the saved token."""
+        self.server("plex")
+        fr.plex_pin = lambda client: (7, "ABCD1234")
+        self.w.plex_start()
+
+        def gone(client, pin):
+            raise fr.Expired("The Plex sign-in ran out of time.")
+        fr.plex_token = gone
+        form = {"kind": "plex", "url": "plex.example.com:8096", "key": ""}
+        with self.assertRaisesRegex(fr.Problem, "ran out of time"):
+            self.w.server(form)
+        fr.plex_token = None
+        self.assertEqual(self.w.server(form), "libraries")
+        self.assertEqual(self.asked[-1][2], "k1")
+
     def test_plex_tv_calls(self):
         got = []
 
@@ -657,7 +677,7 @@ class Steps(unittest.TestCase):
         answer([1])
         self.assertIsNone(PLEX_TOKEN("c1", 912))
         answer(urllib.error.HTTPError("u", 404, "gone", {}, None))
-        with self.assertRaisesRegex(fr.Problem, "ran out of time"):
+        with self.assertRaisesRegex(fr.Expired, "ran out of time"):
             PLEX_TOKEN("c1", 912)
         answer(OSError("down"))
         with self.assertRaisesRegex(fr.Problem, "Couldn't reach plex.tv"):
@@ -672,20 +692,28 @@ class Steps(unittest.TestCase):
         cookie = f"curator_setup={flow.token}"
         p = Page(cookie=cookie)
         flow.post(p, "/setup/review", {})
-        self.assertEqual(p.sent[2]["Set-Cookie"], f"curator_settings={flow.token}; HttpOnly; SameSite=Strict; Path=/")
+        kept = re.fullmatch(r"curator_settings=([^;]+); HttpOnly; SameSite=Strict; Path=/", p.sent[2]["Set-Cookie"])
+        self.assertTrue(kept and len(kept[1]) >= 40 and kept[1] != flow.token)     # new: not this start's token
         self.assertIn("This browser stays signed in after the restart", p.sent[1])
         self.assertIn('content="8;url=/"', p.sent[1])
         path = os.path.join(self.dir.name, fr.HANDOFF)
         if os.name == "posix":
             self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         token = fr.take_handoff(self.dir.name)
-        self.assertEqual(token, flow.token)
+        self.assertEqual(token, kept[1])
         self.assertFalse(os.path.exists(path))
         self.assertIsNone(fr.take_handoff(self.dir.name))                      # once only
         after = fr.Flow(lambda: self.w, settings=True, code="ef56-ab78", token=token)
         self.assertTrue(after.allowed(Page(cookie=f"curator_settings={token}")))
+        self.assertFalse(after.allowed(Page(cookie=f"curator_settings={flow.token}")))   # another browser's
         self.assertFalse(after.allowed(Page(cookie="curator_settings=" + "x" * 43)))
-        fr.leave_handoff(self.dir.name, token)
+        if os.name == "posix":          # a file left loose beforehand ends up readable by Curator's user only
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("{}")
+            os.chmod(path, 0o644)
+        self.assertNotEqual(fr.leave_handoff(self.dir.name), token)            # a new one each Save
+        if os.name == "posix":
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         real = fr.time.time
         fr.time.time = lambda: real() + fr.HANDOFF_SECONDS + 1
         try:

@@ -228,17 +228,22 @@ def write(data_dir, values):
     os.replace(path + ".tmp", path)
 
 
-# Without a page password, the browser that just pressed Save stays signed in across the restart: the token its
-# cookie holds is left here for the restarted Curator, which takes it once (take_handoff) and deletes the file. It
+# Without a page password, the browser that just pressed Save stays signed in across the restart: a token made
+# for its cookie is left here for the restarted Curator, which takes it once (take_handoff) and deletes the file. It
 # is readable only by Curator's user, beside settings.json and its keys, so it opens nothing those don't.
 HANDOFF, HANDOFF_SECONDS = ".page-handoff", 600
 
 
-def leave_handoff(data_dir, token):
-    path = os.path.join(data_dir, HANDOFF)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+def leave_handoff(data_dir):
+    """A new token for the browser that saved, left for the restarted Curator. New, so it lets in only that
+    browser: not others that entered this start's code, and not past the next restart. Written as write() does."""
+    token, path = secrets.token_urlsafe(32), os.path.join(data_dir, HANDOFF)
+    fd = os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         json.dump({"token": token, "until": time.time() + HANDOFF_SECONDS}, f)
+    os.chmod(path + ".tmp", 0o600)
+    os.replace(path + ".tmp", path)
+    return token
 
 
 def take_handoff(data_dir):
@@ -357,14 +362,18 @@ def plex_pin(client):
     return pin_id, code
 
 
+class Expired(Problem):
+    """The Plex sign-in code is gone: the next Test and continue goes on without it."""
+
+
 def plex_token(client, pin_id):
     """The token the sign-in for `pin_id` made, or None while it hasn't happened yet."""
     try:
         pin = fetch(f"{PLEX_TV}/pins/{int(pin_id)}", {"X-Plex-Client-Identifier": client})
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            raise Problem("The Plex sign-in ran out of time (it lasts 15 minutes). Press Sign in with Plex "
-                          "again.") from None
+            raise Expired("The Plex sign-in ran out of time. Press Sign in with Plex again, or enter the "
+                          "token.") from None
         raise Problem(f"plex.tv answered with an error (HTTP {e.code}). Try again in a moment.") from None
     except Exception:
         raise Problem("Couldn't reach plex.tv to finish the sign-in. Try again in a moment.") from None
@@ -391,6 +400,8 @@ def check_folder(url, key, path):
     version, an error). The kids folder is often no root folder of its own (on Plex it sits inside the main one),
     so it is looked up by name in its parent's listing. Its own `filesystem/type` says "folder" for any path."""
     parent, _, name = path.rstrip("/").rpartition("/")
+    if not path.startswith("/") or name.startswith("."):
+        return None     # a Windows path (D:\...), or a hidden folder the listing leaves out: not told apart here
     try:
         listing = fetch(f"{url}/api/v3/filesystem?includeFiles=false&path=" + urllib.parse.quote(f"{parent}/"),
                         {"X-Api-Key": key})
@@ -628,7 +639,11 @@ class Wizard:
     def plex_signed_in(self):
         """The token from Sign in with Plex, once the person has signed in on Plex's page; "" when it wasn't used."""
         if self.plex_pin and not self.plex_signed:
-            token = plex_token(self.plex_client, self.plex_pin[0])
+            try:
+                token = plex_token(self.plex_client, self.plex_pin[0])
+            except Expired:
+                self.plex_pin = None    # so the saved or a typed token works again
+                raise
             if not token:
                 raise Problem("Plex hasn't seen the sign-in yet. Finish it on Plex's page (the link below), then "
                               "press Test and continue again.")
@@ -1270,7 +1285,8 @@ def render(w, step, error="", form=None):
                  ("Monthly budget", f'${w.v.get("MONTHLY_BUDGET_USD", "1.00")}', "claude")]
     rows += [
              ("Page password", "saved" if w.v.get("PAGE_PASSWORD_HASH") else "set in .env" if w.env.get("PAGE_PASSWORD")
-              else "none: the page asks for a new code from the log at every start", "options"),
+              else "none: the page asks for a new code from the log at every start (this browser stays signed "
+                   "in through the restart after Save)", "options"),
              ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}', "options")]
     model = has_model(w)
     if model:
@@ -1459,8 +1475,8 @@ class Flow:
                     headers = {}
                     if not login:
                         try:
-                            leave_handoff(w.data_dir, self.token)
-                            headers["Set-Cookie"] = f"{SETTINGS_COOKIE}={self.token}; HttpOnly; SameSite=Strict; Path=/"
+                            kept = leave_handoff(w.data_dir)
+                            headers["Set-Cookie"] = f"{SETTINGS_COOKIE}={kept}; HttpOnly; SameSite=Strict; Path=/"
                         except OSError:
                             pass    # saved all the same; the page then asks for the code, as it says it may
                     h.reply(200, done_page(self.settings, w.val("JUDGE", "claude"), login, bool(headers)), pk.HTML,
