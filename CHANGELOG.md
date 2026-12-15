@@ -3,6 +3,36 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.5.0
+
+An easier setup. Upgrading is optional; nothing needs to be done by hand, and a Curator that is already set up
+works as before.
+
+**Added**
+- **Sign in with Plex** on the setup page's first step, so you don't have to dig the token out of Plex Web.
+  Press **Sign in with Plex instead**, sign in on Plex's own page in a new tab, then press **Test and
+  continue** with the token box empty. Curator never sees your password, and the sign-in shows in Plex under
+  **Authorized Devices** as Curator, where you can remove it. Only this button makes the setup page talk to
+  plex.tv; typing a token works as before.
+
+**Changed**
+- The Folders step asks Radarr or Sonarr whether they can see each kids folder, so a typo shows on the page
+  and not at the first live run, when titles would move to a folder no library reads. Make the folder first
+  (it can be empty).
+- Without a page password, the browser you save the setup in stays signed in through the restart that
+  follows, instead of asking for a new code from the log straight away. Another browser, or a later restart,
+  still asks for the code.
+- The setup page asks what a newcomer would otherwise miss: the time zone has to be chosen when the container
+  is on UTC (so the nightly run doesn't land in the evening), the libraries step lists how to make a missing
+  kids library, the gateway boxes fold away behind a tick box, and the weekly email day shows only once email
+  is set up.
+
+**Docs**
+- The Docker Desktop guide downloads the Compose file with one command, so nobody ends up with
+  `compose.yaml.txt`. The NAS guide warns about QNAP's own use of port 8080 on the line itself.
+- The setup guide, Before you start and the README describe the Plex sign-in, the folder check and staying
+  signed in, and the README says when Curator talks to plex.tv. The setup screenshots show the new steps.
+
 ## 1.4.0
 
 A new look for Curator's pages. Upgrading is optional; nothing needs to be done by hand, and nothing about how
