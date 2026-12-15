@@ -30,8 +30,8 @@ Choose Plex, Jellyfin or Emby, and give its address with the port and its token 
 under the key box says where to find it on the server you picked. Give the address you use in a browser,
 not `localhost`.
 
-With Plex you can skip the token: press **Sign in with Plex instead**, open the link it shows, sign in on
-Plex's page, then come back and press **Test and continue** with the token box left empty. Curator never sees
+With Plex you can skip the token: press **Sign in with Plex instead**, and Plex's own sign-in page opens in
+a new tab. Sign in there, then come back to the setup tab and press **Test and continue** with the token box left empty. Curator never sees
 your password, and the sign-in shows in Plex under **Authorized Devices** as Curator, where you can remove it.
 This is the only time the setup page talks to plex.tv.
 

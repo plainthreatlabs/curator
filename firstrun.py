@@ -994,12 +994,13 @@ def plex_sign_in(w):
         return ('<div class="hint k k-plex"><b>Signed in to Plex.</b> Curator uses that sign-in, so leave the token '
                 "box empty.</div>")
     if w.plex_pin:
-        return ('<div class="hint k k-plex"><b>Sign in on Plex\'s page:</b> <a href="'
+        return ('<div class="hint k k-plex"><b>Sign in on Plex\'s page</b> in the tab that opened (closed it? <a href="'
                 + esc(plex_link(w.plex_client, w.plex_pin[1])) + '" target="_blank" rel="noopener noreferrer">open '
-                "it in a new tab</a>, sign in, then come back and press Test and continue. The token box can stay "
+                "it again</a>), then come back here and press Test and continue. The token box can stay "
                 "empty.</div>")
-    return ('<div class="hint k k-plex">No token to hand? Press <b>Sign in with Plex instead</b> and sign in on '
-            "Plex's own page. Curator never sees your password.</div>")
+    return ('<div class="hint k k-plex">No token to hand? Press <b>Sign in with Plex instead</b>: Plex\'s own sign-in '
+            "page opens in a new tab. Sign in there, then come back to this tab and press <b>Test and continue</b> "
+            "with the token box empty. Curator never sees your password.</div>")
 
 
 def form_page(w, step, inner, button, error="", extra=""):
@@ -1068,7 +1069,8 @@ def render(w, step, error="", form=None):
         # after Test and continue, so Enter in a box still tests rather than starting a sign-in
         start = "Sign in with Plex again" if w.plex_pin or w.plex_signed else "Sign in with Plex instead"
         return form_page(w, step, inner, "Test and continue", error,
-                         f'<button class="k k-plex" name="plex" value="start">{start}</button>')
+                         f'<button class="k k-plex" name="plex" value="start" formtarget="_blank" formnovalidate>'
+                         f'{start}</button>')
     if step == "libraries":
         name = KINDS[w.kind][0].name
         inner = (f'<div class="hint lead">Curator found these libraries in {name}. Say which is '
@@ -1486,8 +1488,11 @@ class Flow:
                 if step != "server" and "server" not in w.done:
                     raise Problem("Start with the media server.")
                 if step == "server" and form.get("plex") == "start":
+                    # The button posts into a new tab (formtarget): that tab goes straight on to Plex's sign-in
+                    # page, and the setup tab stays as it was, ready for Test and continue. No JavaScript needed.
                     w.plex_start()
-                    return h.reply(200, render(w, step, form=form), pk.HTML)
+                    return h.reply(303, "", headers={"Location": plex_link(w.plex_client, w.plex_pin[1]),
+                                                     "Referrer-Policy": "no-referrer"})
                 if step == "libraries" and form.get("again"):
                     w.refresh_libraries()
                     return h.reply(200, render(w, step, form=form), pk.HTML)

@@ -600,15 +600,16 @@ class Steps(unittest.TestCase):
         fr.plex_token = lambda client, pin: polls.append((client, pin)) or None
         page = fr.render(self.w, "server")
         self.assertLess(page.index('class="primary"'), page.index('name="plex"'))    # Enter tests, not signs in
-        self.assertIn("Sign in with Plex instead", page)
+        self.assertIn('name="plex" value="start" formtarget="_blank" formnovalidate>Sign in with Plex instead', page)
         form = {"kind": "plex", "url": "plex.example.com:32400", "key": ""}
         p = Page(cookie=cookie)
-        flow.post(p, "/setup/server", {**form, "plex": "start"})
-        self.assertEqual((p.sent[0], pins), (200, [self.w.plex_client]))
-        self.assertIn(f"https://app.plex.tv/auth#?clientID={self.w.plex_client}&amp;code=ABCD1234&amp;"
-                      "context%5Bdevice%5D%5Bproduct%5D=Curator", p.sent[1])
-        self.assertIn('target="_blank" rel="noopener noreferrer"', p.sent[1])
-        self.assertIn('value="plex.example.com:32400"', p.sent[1])                      # what was typed stays
+        flow.post(p, "/setup/server", {**form, "plex": "start"})       # in a new tab, straight on to Plex
+        link = (f"https://app.plex.tv/auth#?clientID={self.w.plex_client}&code=ABCD1234&"
+                "context%5Bdevice%5D%5Bproduct%5D=Curator")
+        self.assertEqual((p.sent[0], p.sent[2], pins),
+                         (303, {"Location": link, "Referrer-Policy": "no-referrer"}, [self.w.plex_client]))
+        shown = fr.render(self.w, "server")                    # the setup tab, if it is reloaded: the link again
+        self.assertIn(link.replace("&", "&amp;") + '" target="_blank" rel="noopener noreferrer">open it again', shown)
         flow.post(p, "/setup/server", form)
         self.assertIn("Plex hasn't seen the sign-in yet", p.sent[1])
         self.assertEqual((polls, self.asked), ([(self.w.plex_client, 7)], []))
@@ -621,6 +622,18 @@ class Steps(unittest.TestCase):
         fr.plex_token = None                    # signed in: plex.tv isn't asked again
         flow.post(p, "/setup/server", form)
         self.assertEqual(self.asked[-1][2], "tok-from-plex-123")
+
+    def test_plex_tv_down_shows_why_in_the_new_tab(self):
+        flow = fr.Flow(lambda: self.w, code="ab12-cd34")
+
+        def down(client):
+            raise fr.Problem("Couldn't reach plex.tv to sign in.")
+        fr.plex_pin = down
+        p = Page(cookie=f"curator_setup={flow.token}")
+        flow.post(p, "/setup/server", {"kind": "plex", "url": "plex.example.com:32400", "key": "", "plex": "start"})
+        self.assertEqual(p.sent[0], 200)
+        self.assertIn("Couldn't reach plex.tv to sign in.", p.sent[1])
+        self.assertIsNone(self.w.plex_pin)
 
     def test_a_typed_token_wins_over_a_plex_sign_in(self):
         fr.plex_pin = lambda client: (7, "ABCD1234")

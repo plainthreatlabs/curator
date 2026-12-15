@@ -3,6 +3,18 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.5.1
+
+A smoother Plex sign-in. Upgrading is optional; nothing needs to be done by hand.
+
+**Changed**
+- **Sign in with Plex instead** now opens Plex's sign-in page in a new tab by itself. Before, it showed a
+  link you had to find and press. Sign in there, then come back to the setup tab and press **Test and
+  continue**. If plex.tv can't be reached, the new tab says so. The setup page still uses no JavaScript.
+
+**Docs**
+- The setup guide and the screenshot of the first step describe the new tab.
+
 ## 1.5.0
 
 An easier setup. Upgrading is optional; nothing needs to be done by hand, and a Curator that is already set up
