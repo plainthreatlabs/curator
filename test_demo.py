@@ -61,7 +61,7 @@ class Demo(unittest.TestCase):
         for part in ("Pip and the Paper Boat", "The Quiet Orchard", "Your label: for kids", "Clear my label"):
             self.assertIn(part, found)
         self.assertIn("Balloon Day", get("/find?q=balloon"))
-        self.assertIn("Find a title", post("/decide", key="demo-sure-8", label="not-kids", **{"from": "find", "q": "balloon"}))
+        self.assertIn("Labelled titles", post("/decide", key="demo-sure-8", label="not-kids", **{"from": "find", "q": "balloon"}))
         page = post("/age", key="demo-sure-4", group="7")                   # Tiny Tractors, moved up a group
         self.assertIn("3 in age-4, 4 in age-7", page)
         self.assertIn("4 in age-4, 3 in age-7", post("/age", key="demo-sure-4", group=""))

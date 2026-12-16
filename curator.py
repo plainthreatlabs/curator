@@ -55,7 +55,7 @@ import updates         # the daily update check and the Updates page
 from mediaserver import http_json
 from pagekit import esc
 
-VERSION = "1.6.0"      # the release this is; the release workflow refuses a tag that doesn't match it
+VERSION = "1.6.1"      # the release this is; the release workflow refuses a tag that doesn't match it
 
 # ---------------------------------------------------------------- settings
 
@@ -1650,12 +1650,11 @@ def render_page(problem=""):
             esc(a["title"].rsplit(" (", 1)[0] if a["title"].endswith(")") and a["title"][-5:-1].isdigit() else a["title"]),
             "Marked " + ("for kids" if a["label"] == LABEL_FORCE_YES else "not for kids"),
             action=label_form(key, None, "Undo")) for key, a in recent))
-    h.append('<p class="more"><a href="/find">Every title you labelled</a></p>')
     return pk.page("Titles to decide", "".join(h), sub=f'<span id="count" aria-live="polite">{count}</span>',
                    css=PAGE_CSS + firstrun.BRAND_CSS, js=PAGE_JS, width=720)
 
 
-# ---- the Find page (/find): any title Curator has judged, to label it yourself; with no search, your labels
+# ---- the Labelled titles page (/find): the titles you labelled, and a search for any title Curator has judged
 
 FIND_MAX = 100          # characters of a search that are used
 FIND_SHOWN = 100        # titles listed at most
@@ -1702,8 +1701,6 @@ def render_find(q, problem=""):
             "for titles like it." if JUDGE != "rules" else
             "Your label always wins: Curator moves the title to match and keeps it there.")
             + (" Nothing moves while moves are in preview." if MOVES != "live" else "") + "</div>")
-        if not q:
-            h.append(pk.section("Every title you labelled", n=len(rows)))
         cs = []
         for key, d, label in rows[:FIND_SHOWN]:
             k = d["verdict"] == "kids"
@@ -1718,8 +1715,9 @@ def render_find(q, problem=""):
         h.append(pk.cards(cs))
         if len(rows) > FIND_SHOWN:
             h.append(f'<p class="more">The first {FIND_SHOWN} of {len(rows)}. Type more of the title to narrow it.</p>')
-    sub = (f"{len(rows)} title{'s' if len(rows) != 1 else ''} match" if q else "Overrule Curator on any title")
-    return pk.page("Find a title", "".join(h), sub=sub, css=PAGE_CSS + firstrun.BRAND_CSS, width=720)
+    n = f"{len(rows)} title{'s' if len(rows) != 1 else ''}"
+    sub = f"{n} match" if q else f"{n} you labelled; find any other to label it"
+    return pk.page("Labelled titles", "".join(h), sub=sub, css=PAGE_CSS + firstrun.BRAND_CSS, width=720)
 
 
 # ---- the Age groups page (/ages): every kids title under its group, with a way to move it to another one
@@ -2095,7 +2093,7 @@ def render_tools(problem=""):
 def menu(current):
     """The row of links under each page's title. Age groups and Settings only where this Curator has them; a
     Curator set up by environment variables is changed there, so it has no Settings page."""
-    nav = pk.nav([("/", "To decide")] + ([("/ages", "Age groups")] if AGE_GROUPS else []) + [("/tools", "Tools")]
+    nav = pk.nav([("/", "To decide"), ("/find", "Labelled titles")] + ([("/ages", "Age groups")] if AGE_GROUPS else []) + [("/tools", "Tools")]
                  + ([("/settings", "Settings")] if SAVED else []) + [("/updates", "Updates")], current)
     # The banner when a newer version is out; not on Settings, where Dismiss would lose what was typed.
     return nav + ("" if current in ("/settings", "/updates") else UPDATES.banner(current))

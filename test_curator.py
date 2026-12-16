@@ -301,7 +301,7 @@ class Pages(unittest.TestCase):
         status, _, body = ask(self.PORT, "GET", "/find?q=a")                         # the search: code first too
         self.assertEqual(status, 200)
         self.assertIn("Enter the page code", body)
-        self.assertNotIn("Find a title", body)
+        self.assertNotIn("Labelled titles", body)
         self.assertEqual(ask(self.PORT, "GET", "/ages")[0], 404)                    # no age groups set: no such page
         self.assertEqual(ask(self.PORT, "POST", "/settings/options", "password_off=1")[0], 401)
         status, _, body = ask(self.PORT, "POST", "/code", "code=0000-0000")
@@ -318,7 +318,7 @@ class Pages(unittest.TestCase):
         self.assertEqual(ask(self.PORT, "POST", "/decide", "key=nothing&label=kids", Cookie=cookie)[0], 400)
         status, _, body = ask(self.PORT, "GET", "/find?q=%3Cscript%3E", Cookie=cookie)
         self.assertEqual(status, 200)
-        self.assertIn("Find a title", body)
+        self.assertIn("Labelled titles", body)
         self.assertNotIn("<script>", body)
         self.assertIn("&lt;script&gt;", body)
 
@@ -1130,7 +1130,9 @@ class YourLabels(unittest.TestCase):
         self.assertIn("&lt;script&gt;", c.render_find("<script>"))
         self.assertIn("No title matches", c.render_find("<script>"))
         self.assertEqual(len(c.find_titles("x" * 500)), 0)                    # a long search is cut, not an error
-        self.assertIn('action="/find"', c.render_page())                      # the decide page links to it
+        self.assertIn('action="/find"', c.render_page())                      # the decide page's search
+        self.assertIn('href="/find"', c.render_page())                        # and the menu on every page
+        self.assertIn('aria-current="page">Labelled titles', mine)
         self.assertEqual(c.back_to({"from": "find", "q": "Balloon Day"}), "/find?q=Balloon+Day")
         self.assertEqual(c.back_to({"from": "//evil.example"}), "/")
 

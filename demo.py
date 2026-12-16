@@ -11,7 +11,7 @@ folder that is gone when the demo stops.
     /email    the weekly email         /tools    the Tools page
     /updates  the Updates page, with a made-up newer version (its banner starts dismissed)
     /ages     the Age groups page: one kids library split for a 4-year-old and a 7-year-old
-    /find     the Find page: the titles labelled by hand; search for any title to label it
+    /find     the Labelled titles page: the titles labelled by hand; search for any title to label it
 """
 import datetime as dt
 import json
@@ -248,7 +248,7 @@ def main():
     pk.start_server(PORT, Demo)
     print(f"Curator demo on port {PORT}: made-up titles, nothing is contacted, nothing is kept.\n"
           "  /  the decide page   /setup  the setup page   /settings  Settings   /email  the weekly email   "
-          "/tools  the Tools page   /ages  Age groups   /find  Find a title   /code  the setup-code page   "
+          "/tools  the Tools page   /ages  Age groups   /find  Labelled titles   /code  the setup-code page   "
           "/updates  the Updates page", flush=True)
     try:
         while True:

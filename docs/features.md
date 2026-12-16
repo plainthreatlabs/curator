@@ -78,9 +78,9 @@ with [age groups](age-groups.md) its own age label too, so an account limited to
 
 **How to label a title on Curator's page.** Type part of its name in **Find any title** at the top of the
 decide page and press **Find**. Each title has **For kids** and **Not for kids**, and **Clear my label** once
-it has yours. With nothing typed, **Find** lists every title you labelled. Only titles Curator has judged are
-listed, so in preview with Claude or a model the list stays empty until you go live (with Simple it fills in
-preview too).
+it has yours. **Labelled titles** in the menu at the top lists every title you labelled. Only titles Curator
+has judged are listed, so in preview with Claude or a model the list stays empty until you go live (with
+Simple it fills in preview too).
 
 **How to label a title on the server.** The menu names can differ a little between versions.
 

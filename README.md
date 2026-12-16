@@ -115,15 +115,15 @@ What is planned next is in [ROADMAP.md](ROADMAP.md).
 Label a title either way:
 
 - **On Curator's page:** type part of its name in **Find any title** and press **For kids** or **Not for
-  kids**. With nothing typed, **Find** lists the titles you labelled, each with **Clear my label** (a label
-  put on in the server shows there after the next nightly run). The page lists the titles Curator has judged,
+  kids**. **Labelled titles** in the menu lists the titles you labelled, each with **Clear my
+  label** (a label put on in the server shows there after the next nightly run). The page lists the titles Curator has judged,
   so in preview with Claude or a model it stays empty until you go live.
 - **On the server:** Plex: the labels `kids` and `not-kids`. Jellyfin and Emby: the tags `curator-kids` and
   `curator-not-kids`. The prefix is there because these servers fill a title's tags with keywords from
   TMDb, and `kids` is one of them. `LABEL_KIDS` and `LABEL_NOT_KIDS` change the names. Where to click on
   each server is in [Using each feature](docs/features.md#your-own-labels).
 
-<img src="docs/images/find.png" width="520" alt="The Find a title page: every title labelled by hand, with your label, Curator's call, and buttons to change or clear it">
+<img src="docs/images/find.png" width="520" alt="The Labelled titles page: every title labelled by hand, with your label, Curator's call, and buttons to change or clear it">
 
 Curator's own calls show as `ai-kids` / `ai-not-kids`. On Jellyfin and Emby it adds them next to the tags
 already there and locks the item's tags, so a "replace all metadata" refresh can't drop them (the keyword

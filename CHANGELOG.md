@@ -3,6 +3,19 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.6.1
+
+The list of titles you labelled is in the menu now. Upgrading is optional; nothing needs to be done by hand.
+
+**Changed**
+- **Labelled titles** sits in the menu at the top of every page, next to **To decide**. It opens the page
+  that lists the titles you labelled and finds any other title to label it; the link at the bottom of the
+  decide page is gone. The page is called Labelled titles now, and its count of your labels is under the
+  title.
+
+**Docs**
+- The README and the feature guide point to **Labelled titles** in the menu; the pictures are retaken.
+
 ## 1.6.0
 
 Curator no longer takes titles out of a Kids library on its own, and you can label any title from its page.
