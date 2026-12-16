@@ -10,6 +10,7 @@ folder that is gone when the demo stops.
     /code     the setup-code page      /settings the Settings page
     /email    the weekly email         /tools    the Tools page
     /updates  the Updates page, with a made-up newer version (its banner starts dismissed)
+    /ages     the Age groups page: one kids library split for a 4-year-old and a 7-year-old
 """
 import datetime as dt
 import json
@@ -42,8 +43,8 @@ ANSWERS = {      # the setup page's answers; example.com addresses, no real keys
                 "KIDS_TV_ROOT": "/media/TV/_Kids"},
     "claude": {"judge": os.environ.get("JUDGE", "claude"), "audience": "ages 4 and 7", "budget": "1",
                "llm_url": "http://ollama.example.com:11434/v1", "llm_model": "llama3.2:3b", "middle": "ask"},
-    "options": {"tz": "Europe/London", "run_at": "02:15", "notes": "1"},
-    "advanced": {"MATCH_FIX": "preview", "LOGO_CHECK": "preview", "REPORT_WEEKDAY": "6"},
+    "options": {"tz": "Europe/London", "run_at": "02:15", "notes": "1", "age_groups": "4, 7"},
+    "advanced": {"MATCH_FIX": "preview", "LOGO_CHECK": "preview", "AGE_LABELS": "preview", "REPORT_WEEKDAY": "6"},
 }
 firstrun.check_server = lambda kind, url, key: list(LIBRARIES)
 firstrun.check_arr = lambda label, url, key: ["/media/Movies"] if label == "Radarr" else ["/media/TV"]
@@ -63,7 +64,9 @@ def filled(data_dir, settings=False):
 
 
 def titles():
-    """Invented titles: three the judge was unsure about, and a week's worth it was sure of."""
+    """Invented titles: five the judge was unsure about, and a week's worth it was sure of. Two of the unsure ones
+    show what a rating filter gets wrong: an old G-rated film that would frighten a young child, and an unrated
+    one it would block."""
     now = dt.datetime.now(dt.timezone.utc)
     unsure = [
         ("Captain Marmalade and the Sky Pirates", 2019, "Movies", "kids",
@@ -73,6 +76,12 @@ def titles():
          "A PG spooky comedy: the humour is aimed at families, but the wax figures coming alive may be too much.", ""),
         ("The Lantern Keepers", 2022, "TV Shows", "not-kids",
          "A TV-PG fantasy series; early episodes are light, later ones have battles and a character's death.", ""),
+        ("The Hollow at Bramble Hill", 1986, "Movies", "not-kids",
+         "Rated G, but from the 1980s, when G allowed more: a long chase through dark woods by a goblin, and a pet's "
+         "death on screen. Likely too frightening for a 4- or 7-year-old.", ""),
+        ("Two Keepers of Gull Point", 1953, "Movies", "kids",
+         "Not rated, as many older films are: a gentle comedy about twin sisters who keep a lighthouse. Nothing "
+         "frightening; a little slow for the youngest.", ""),
     ]
     out = {}
     for i, (title, year, library, verdict, reason, note) in enumerate(unsure):
@@ -98,6 +107,16 @@ def write(name, obj):
 
 DECISIONS = titles()
 write("decisions.json", DECISIONS)
+# The Age groups page: each kids title under the youngest group it suits; one of them was moved by hand.
+AGES = {"demo-0": ("Captain Marmalade and the Sky Pirates", "Movies", 7, False),
+        "demo-4": ("Two Keepers of Gull Point", "Movies", 4, False),
+        "demo-sure-0": ("Pip and the Paper Boat", "Movies", 4, False),
+        "demo-sure-2": ("The Great Marble Race", "Movies", 7, False),
+        "demo-sure-4": ("Tiny Tractors", "TV Shows", 4, False),
+        "demo-sure-6": ("Moss and Acorn", "TV Shows", 7, True),
+        "demo-sure-8": ("Balloon Day", "Movies", 4, False)}
+write("ages.json", {k: {"label": f"age-{a}", "own": own, "rk": k, "title": t, "library": lib}
+                    for k, (t, lib, a, own) in AGES.items()})
 write("answers.json", {
     "demo-sure-0": {"label": "kids", "title": "Pip and the Paper Boat (2020)", "when": "2026-01-10T19:42:00+00:00"},
     "demo-sure-1": {"label": "not-kids", "title": "Harbour Street (2018)", "when": "2026-01-10T19:41:00+00:00"}})
@@ -109,6 +128,18 @@ import pagekit as pk  # noqa: E402
 # A click is remembered in the temporary folder and goes no further.
 curator.set_force_label = lambda key, library, label: [{"id": key, "ids": {}, "labels": []}]
 curator.apply_now = lambda key, d, label, found: "demo: nothing was moved"
+
+
+def set_age(key, group):
+    """The Age groups page's Change button: the demo's list changes, no server is asked."""
+    ages = curator.load("ages.json", {})
+    label = f"age-{group or AGES[key][2]}"
+    ages[key] = {**ages[key], "label": label, "own": bool(group)}
+    curator.save("ages.json", ages)
+    return f"{label} (demo: nothing was labelled)"
+
+
+curator.set_age = set_age
 curator.SETTINGS = firstrun.Flow(lambda: filled(DATA, settings=True), settings=True, menu=lambda: curator.menu("/settings"))
 
 
@@ -189,7 +220,7 @@ def main():
     pk.start_server(PORT, Demo)
     print(f"Curator demo on port {PORT}: made-up titles, nothing is contacted, nothing is kept.\n"
           "  /  the decide page   /setup  the setup page   /settings  Settings   /email  the weekly email   "
-          "/tools  the Tools page   /code  the setup-code page   /updates  the Updates page", flush=True)
+          "/tools  the Tools page   /ages  Age groups   /code  the setup-code page   /updates  the Updates page", flush=True)
     try:
         while True:
             time.sleep(3600)

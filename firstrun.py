@@ -930,6 +930,7 @@ form.s{background:#fff;border-radius:6px;padding:20px 22px;margin:0 0 20px}
 .f.t>span{display:inline;font-weight:500}.f.t input{margin-right:6px}
 .f input[type=text][list]{appearance:none}
 h3.g{font-size:15px;margin:22px 0 12px;padding-top:16px;border-top:1px solid #e3e7ea}
+form.s>h3.g:first-child{margin-top:0;padding-top:0;border-top:0}ul.sum li .hint a.doc{font-size:inherit}
 .nav.steps{margin:0 0 8px;gap:2px}.nav.steps a,.nav.steps span{font-size:13.5px;padding:5px 10px}
 .nav.steps span{color:#5a646e}.plate .nav.steps span{color:#7d8893}.plate .nav.steps{margin:16px 0 0}
 .hint.lead{margin:0 0 16px}ul.sum+.hint.lead{margin-top:14px}.hint+.go{margin-top:16px}
@@ -1267,16 +1268,30 @@ def render(w, step, error="", form=None):
     # review
     name = KINDS[w.kind][0].name
     prefix = KINDS[w.kind][1]
-    # (what, its answer, the step that asks it): the Change link beside each answer opens that step
+    # (what, its answer, the step that asks it[, what it would give]): the Change link beside each answer opens
+    # that step. The last part is for a feature that is off, shown on the Settings page only, so someone who
+    # set Curator up once finds what else it can do without reading the guides.
     rows = [(name, w.v.get(f"{prefix}_URL", ""), "server"),
             ("Libraries", ", ".join(w.v.get(k, "") for k, _ in LIBS), "libraries")]
     for arr_name, label, p, _, _ in ARRS:
         rows.append((label, f'{w.v[f"{arr_name.upper()}_URL"]}: {w.v.get(f"{p}_ROOT", "")} and {w.v.get(f"KIDS_{p}_ROOT", "")}'
-                     if arr_name in w.roots else "not set up (no moves)", "arr"))
+                     if arr_name in w.roots else "not set up (no moves)", "arr",
+                     "" if arr_name in w.roots else
+                     f"Set it up and Curator moves each kids title into the kids folder through {label}, so the kids "
+                     "library fills itself, requests from the family included."))
+    rows += [
+             ("Page password", "saved" if w.v.get("PAGE_PASSWORD_HASH") else "set in .env" if w.env.get("PAGE_PASSWORD")
+              else "none: the page asks for a new code from the log at every start (this browser stays signed "
+                   "in through the restart after Save)", "options"),
+             ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}', "options")]
+    connections, rows = rows, []
     judge = w.val("JUDGE", "claude")
     if judge == "rules":
         ratings, genres = rules_now(w, {})
-        rows += [("Who decides", "the rules; titles in between: " + dict(MIDDLES)[w.val("RULES_MIDDLE", "ask")].split(":")[0].lower(), "claude"),
+        rows += [("Who decides", "the rules; titles in between: " + dict(MIDDLES)[w.val("RULES_MIDDLE", "ask")].split(":")[0].lower(), "claude",
+                  "The rules go by the rating and the genre. Claude or a model of your own reads what happens in "
+                  "each title instead, so a G-rated film with a frightening scene, or an old film with a mild "
+                  "rating or none, is judged on what is in it." + guide("judge", "Compare the three")),
                  ("Kids ratings and genres", f'{", ".join(ratings)}; {", ".join(genres)}', "claude")]
     elif judge == "llm":
         rows += [("Who decides", f'the model {w.val("LLM_MODEL")} at {w.val("LLM_URL")}', "claude"),
@@ -1289,20 +1304,30 @@ def render(w, step, error="", form=None):
                  *([("Claude address", f'{w.val("CLAUDE_URL")} first, then the API', "claude")] if w.val("CLAUDE_URL") else []),
                  ("Children", w.v.get("AUDIENCE") or "not said", "claude"),
                  ("Monthly budget", f'${w.v.get("MONTHLY_BUDGET_USD", "1.00")}', "claude")]
-    rows += [
-             ("Page password", "saved" if w.v.get("PAGE_PASSWORD_HASH") else "set in .env" if w.env.get("PAGE_PASSWORD")
-              else "none: the page asks for a new code from the log at every start (this browser stays signed "
-                   "in through the restart after Save)", "options"),
-             ("Nightly run", f'{w.val("RUN_AT", "02:15")}, {w.val("TZ", "UTC")}', "options")]
     model = has_model(w)
     if model:
-        rows += [("Parent tips in summaries", "yes" if w.val("PARENT_NOTES", "0") == "1" else "no", "options")]
+        tips = w.val("PARENT_NOTES", "0") == "1"
+        rows += [("Parent tips in summaries", "yes" if tips else "no", "options",
+                  "" if tips else f"Tick it and {model.replace('Your', 'your')} adds a short note to the summary of a "
+                  "kids title with a scary or sad moment, where you see it before pressing play." + guide("notes"))]
     rows += [("Age groups", f'{w.val("AGE_GROUPS").replace(",", ", ")} (labels: {w.val("AGE_LABELS", "preview")})'
-              if w.val("AGE_GROUPS") else "none", "options")]
+              if w.val("AGE_GROUPS") else "none", "options",
+              "" if w.val("AGE_GROUPS") else
+              "Give children of different ages their own list from the one kids library: a 4-year-old sees fewer "
+              "titles than a 10-year-old, with no tagging by hand"
+              + (" (Plex needs Plex Pass for this)" if w.kind == "plex" else "")
+              + (". With the rules, a title's age comes from its rating." if judge == "rules" else ".")
+              + guide("ages"))]
     if model:
-        rows += [("TMDb key", "saved" if w.v.get("TMDB_KEY") else "none", "options")]
+        rows += [("TMDb key", "saved" if w.v.get("TMDB_KEY") else "none", "options",
+                  "" if w.v.get("TMDB_KEY") else
+                  f"Free. Adds TMDb's keywords to what {model.replace('Your', 'your')} reads about each title, which "
+                  "makes its decisions better.")]
     if w.kind == "plex":
-        rows += [("Tautulli", w.v.get("TAUTULLI_URL") or "not set up (no Most Watched)", "options")]
+        rows += [("Tautulli", w.v.get("TAUTULLI_URL") or "not set up (no Most Watched)", "options",
+                  "" if w.v.get("TAUTULLI_URL") else
+                  "With Tautulli, Curator keeps a Most Watched collection in each library, the kids ones included, "
+                  "from what your family really watches." + guide("tautulli"))]
     modes = {"preview": "preview", "live": "live", "off": "off"}
     shown = [c[0] for c in checks(w)]
     names = {"MATCH_FIX": "Match check", "LOGO_CHECK": "logo check"}
@@ -1317,10 +1342,16 @@ def render(w, step, error="", form=None):
         note = ("Saving restarts Curator in <b>preview</b>: it reads your library and lists what it would do, and "
                 "changes nothing. Keys are never shown again on this page." + guide("live", "What to do next")
                 + guide(f"child-{w.kind}", f"A child's account in {name}"))
-    inner = ('<ul class="sum">' + "".join(
-        f'<li><div><span>{esc(a)}</span>{esc(b)}</div><a href="{w.home}?step={s}" aria-label="Change: {esc(a)}">Change</a></li>'
-        for a, b, s in rows) + "</ul>"
-             f'<div class="hint lead">{note}</div>')
+    def summary(rows):
+        return '<ul class="sum">' + "".join(
+            f'<li><div><span>{esc(a)}</span>{esc(b)}'
+            + (f'<small class="hint">{more[0]}</small>' if w.settings and more and more[0] else "")
+            + f'</div><a href="{w.home}?step={s}" aria-label="Change: {esc(a)}">Change</a></li>'
+            for a, b, s, *more in rows) + "</ul>"
+
+    inner = ('<h3 class="g">Connections and schedule</h3>' + summary(connections)
+             + '<h3 class="g">What Curator does</h3>' + summary(rows)
+             + f'<div class="hint lead">{note}</div>')
     return form_page(w, step, inner, "Save and restart Curator" if w.settings else "Save and start Curator", error)
 
 

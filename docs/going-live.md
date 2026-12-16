@@ -102,7 +102,7 @@ The last line of the run says how many titles were sent and what has been spent 
 
 Then open Curator's page. Titles it was unsure about wait there with two buttons each.
 
-<img src="images/decide.png" width="560" alt="The decide page with three titles waiting">
+<img src="images/decide.png" width="560" alt="The decide page with five titles waiting">
 
 If you set up the [weekly email](features.md#the-weekly-email), it tells you when something is waiting:
 

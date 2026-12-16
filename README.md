@@ -11,10 +11,31 @@ following rules you write in plain language; see [Who decides](#who-decides).
 It starts in preview: it lists what it would do and changes nothing on your server until you switch it to
 live. With Claude it stops at a monthly budget you set (US$1 unless you change it).
 
-<img src="docs/images/decide.png" width="520" alt="Curator's page: three titles waiting, each with a For kids and a Not for kids button">
+<img src="docs/images/decide.png" width="520" alt="Curator's page: five titles waiting, each with a For kids and a Not for kids button">
 
 It is a small Python program in one container. It is not affiliated with Plex, Jellyfin, Emby, Anthropic,
 Radarr, Sonarr or Tautulli.
+
+## Already have a Kids library?
+
+Good: Curator works with it, not instead of it. A Kids Movies and a Kids TV library that only your children's
+accounts can see is where Curator starts. What it adds is keeping those two libraries right without you
+sorting each title.
+
+| | A Kids folder you fill by hand | With Curator |
+|---|---|---|
+| A title someone else adds or requests | Usually lands in the main folder (the default root folder in Radarr, Sonarr and request apps) until you move it | Sorted overnight once Curator is live, and moved through Radarr/Sonarr so their records stay right |
+| The library you already have | Sorted one title at a time | Gone through in the first nights after you switch Curator to live; preview lists what it would do first |
+| An old film rated G that frightens a four-year-old, or a film with no rating at all | The rating decides, here and in the servers' own parental limits: let in, or blocked | With Claude or a model of your own, judged on what happens in it; the ones it isn't sure of wait for you on a small page |
+| Children of different ages | Tags added by hand for the youngest, which gets harder as the library grows | [Age groups](#age-groups): each child's account gets its own list from the one Kids library, labelled by Curator (Plex needs Plex Pass; with the Simple rules the age comes from the rating) |
+| Plex putting kids titles back in the main library | Found when someone notices | The leak sweep takes them out again (Plex only) |
+
+The free Simple rules go by the rating and the genre, like the servers' own limits, and send the titles in
+between to you. Judging what happens in a title takes Claude (within a monthly cap you set, US$1 to start)
+or a model of your own; see [Who decides](#who-decides).
+
+**You may not need it** if you add every title yourself, pick the Kids folder in Radarr or Sonarr as you go,
+and your children are close in age. That works, and Curator adds little.
 
 ## Look before you install
 
@@ -24,25 +45,9 @@ The demo shows every page with made-up titles. It asks for no login, contacts no
 docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
 ```
 
-Open <http://localhost:8080> for the decide page, `/setup` for the setup page, `/settings` and `/email`.
+Open <http://localhost:8080> for the decide page, `/setup` for the setup page, `/ages` for age groups,
+`/settings` and `/email`.
 The pictures in these guides come from it. The demo has no login, so it listens on this computer only.
-
-## Do you need it?
-
-Not always. If you add every title yourself and choose the Kids folder in Radarr or Sonarr as you go, that
-works, and Curator adds little. It earns its place when:
-
-- **You already have a big library.** It goes through what is there and has Radarr/Sonarr move the kids
-  titles over its first nights, instead of you sorting hundreds by hand.
-- **Other people add titles.** Requests from the family and anything someone else adds usually land in the
-  main folder. Curator sorts them overnight.
-- **A rating isn't enough.** A rating filter lets through a G-rated film that frightens a four-year-old, and
-  unrated titles are either all blocked or all let in. Curator judges what happens in each title, by rules you
-  write, and asks you when it isn't sure.
-- **Your children are different ages.** [Age groups](#age-groups) give each child's account its own list from
-  one Kids library, with no tagging by hand (Plex needs Plex Pass for this).
-- **Plex mixes them back.** On Plex, the leak sweep catches kids titles that turn up in the main library
-  again.
 
 ## Which server does what
 

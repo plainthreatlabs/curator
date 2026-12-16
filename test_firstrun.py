@@ -898,6 +898,39 @@ class Steps(unittest.TestCase):
                 for text, n in self.REVIEW:
                     self.assertEqual(text in review, ok[n], text)
 
+    def test_settings_say_what_an_off_feature_would_give(self):
+        """The Settings page says under a feature that is off what it would do, and links its guide; the first
+        setup's review doesn't (it is for checking answers), and a feature that is on gets no such line."""
+        self.server("plex")
+        self.w.v["JUDGE"] = "rules"
+        pitch = "Give children of different ages their own list"
+        self.assertNotIn(pitch, fr.render(self.w, "review"))
+        self.w.settings = True
+        page = fr.render(self.w, "review")
+        self.assertLess(page.index(">Connections and schedule<"), page.index("Change: Nightly run"))
+        self.assertLess(page.index("Change: Nightly run"), page.index(">What Curator does<"))
+        self.assertLess(page.index(">What Curator does<"), page.index("Change: Who decides"))
+        for text in (pitch, "Plex needs Plex Pass", "age comes from its rating", "docs/age-groups.md",
+                     "a G-rated film with a frightening scene", "Most Watched collection in each library",
+                     "moves each kids title into the kids folder through Radarr"):
+            self.assertIn(text, page)
+        self.assertNotIn("adds a short note", page)              # no parent tips line without a model
+        # on, or not on this server: no line
+        self.w.v.update(AGE_GROUPS="4,7", TAUTULLI_URL="http://tautulli.example.com:8181")
+        page = fr.render(self.w, "review")
+        self.assertNotIn(pitch, page)
+        self.assertNotIn("Most Watched collection in each library", page)
+        self.server("jellyfin")
+        self.w.v.update(JUDGE="claude", AGE_GROUPS="")
+        page = fr.render(self.w, "review")
+        self.assertIn(pitch, page)
+        self.assertNotIn("Plex Pass", page)
+        self.assertNotIn("age comes from its rating", page)
+        self.assertNotIn("a G-rated film with a frightening scene", page)
+        self.assertIn("Claude adds a short note", page)
+        self.w.v["PARENT_NOTES"] = "1"
+        self.assertNotIn("adds a short note", fr.render(self.w, "review"))
+
     def test_wording_follows_who_decides(self):
         self.server("jellyfin")
         self.w.v["JUDGE"] = "llm"

@@ -8,6 +8,11 @@ With age groups on, Curator labels each kids title with the youngest group it su
 child's account see only the labels up to their age. Nothing else changes: the kids / not-kids decisions,
 your libraries and the moves stay as they are. It is off until you set it.
 
+If you tag titles for the youngest child by hand today, this is the same idea without the tagging: every
+kids title gets its age label, including the ones added after tonight.
+
+<img src="images/ages.png" width="520" alt="The Age groups page: kids titles listed under From age 4 and From age 7, each with a menu to move it to another group">
+
 ## How it works
 
 1. You choose the groups, for example `4, 7, 10`.

@@ -33,12 +33,16 @@ class Demo(unittest.TestCase):
     def test_pages(self):
         self.assertEqual(demo.curator.NAME, "Plex")
         page = get("/")
-        for part in ("3 titles are waiting", "Captain Marmalade", "Parent tip", "Your recent decisions", 'href="/settings"'):
+        for part in ("5 titles are waiting", "Captain Marmalade", "Rated G, but from the 1980s", "Not rated", "Parent tip", "Your recent decisions", 'href="/settings"'):
             self.assertIn(part, page)
         self.assertIn("xxxx-xxxx", get("/code"))
         self.assertIn("Decide now", get("/email"))
         self.assertIn("Curator, the week to Sunday 11 January", get("/email"))      # not today: the pictures must not change daily
         self.assertIn("Curator settings", get("/settings"))
+        ages = get("/ages")
+        for part in ("From age 4", "From age 7", "Tiny Tractors", "your choice", "Preview: this is what Curator would label"):
+            self.assertIn(part, ages)
+        self.assertNotIn("Ledger of Smoke", ages)                           # a not-kids title has no age group
         tools = get("/tools")
         for part in ("Run now", "Going live", "2026-01-11 02:15:00 run start", "Jan 1"):     # a made-up night, not today
             self.assertIn(part, tools)
@@ -51,8 +55,12 @@ class Demo(unittest.TestCase):
         self.assertNotIn("real.example.com", get("/setup?step=server"))
 
     def test_clicks_stay_in_the_demo(self):
-        self.assertIn("2 titles are waiting", post("/decide", key="demo-2", label="kids"))
-        self.assertIn("3 titles are waiting", post("/undo", key="demo-2"))
+        self.assertIn("4 titles are waiting", post("/decide", key="demo-2", label="kids"))
+        self.assertIn("5 titles are waiting", post("/undo", key="demo-2"))
+        page = post("/age", key="demo-sure-4", group="7")                   # Tiny Tractors, moved up a group
+        self.assertIn("3 in age-4, 4 in age-7", page)
+        self.assertIn("4 in age-4, 3 in age-7", post("/age", key="demo-sure-4", group=""))
+        self.assertIn("demo: nothing was labelled", "\n".join(demo.curator.LOG_LINES))
         page = post("/setup/libraries", MOVIES_LIBRARY="Movies", KIDS_MOVIES_LIBRARY="Movies", TV_LIBRARY="TV Shows",
                     KIDS_TV_LIBRARY="Kids TV")
         self.assertIn("different library", page)
