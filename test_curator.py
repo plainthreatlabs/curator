@@ -298,6 +298,10 @@ class Pages(unittest.TestCase):
         self.assertEqual(ask(self.PORT, "POST", "/decide", "key=k&label=kids")[0], 401)
         self.assertEqual(ask(self.PORT, "POST", "/undo", "key=k")[0], 401)
         self.assertEqual(ask(self.PORT, "POST", "/age", "key=k&group=7")[0], 401)
+        status, _, body = ask(self.PORT, "GET", "/find?q=a")                         # the search: code first too
+        self.assertEqual(status, 200)
+        self.assertIn("Enter the page code", body)
+        self.assertNotIn("Find a title", body)
         self.assertEqual(ask(self.PORT, "GET", "/ages")[0], 404)                    # no age groups set: no such page
         self.assertEqual(ask(self.PORT, "POST", "/settings/options", "password_off=1")[0], 401)
         status, _, body = ask(self.PORT, "POST", "/code", "code=0000-0000")
@@ -312,6 +316,11 @@ class Pages(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Titles to decide", body)
         self.assertEqual(ask(self.PORT, "POST", "/decide", "key=nothing&label=kids", Cookie=cookie)[0], 400)
+        status, _, body = ask(self.PORT, "GET", "/find?q=%3Cscript%3E", Cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("Find a title", body)
+        self.assertNotIn("<script>", body)
+        self.assertIn("&lt;script&gt;", body)
 
     def test_open_pages_show_only_counts(self):
         self.assertEqual(ask(self.PORT, "GET", "/health")[2], "ok")
@@ -971,6 +980,159 @@ class AgeGroups(unittest.TestCase):
         self.assertEqual({t["title"] for ts in c.SERVER.lib.values() for t in ts if any(x.startswith("age-") for x in t["labels"])},
                          {"Ledger of Smoke", "Kite Club"})
         self.assertEqual(sorted(r["title"] for r in c.load("ages.json", {}).values()), ["Kite Club", "Ledger of Smoke"])
+
+
+class YourLabels(unittest.TestCase):
+    """Your own labels: remembered across moves, never overruled by a move out of Kids, and set from the page."""
+    FILES = ("decisions.json", "overrides.json", "answers.json", "ages.json", "moves.json")
+    LIVE = {"JELLYFIN_URL": "http://j", "JELLYFIN_API_KEY": "k", "RADARR_URL": "http://r", "RADARR_KEY": "k",
+            "MOVIES_ROOT": "/data/Movies", "MODE": "live", "MOVES": "live", "JUDGE": "rules", "MATCH_FIX": "off",
+            "LOGO_CHECK": "off"}
+
+    def setUp(self):
+        for name in self.FILES:
+            if os.path.exists(os.path.join(os.environ["DATA_DIR"], name)):
+                os.remove(os.path.join(os.environ["DATA_DIR"], name))
+
+    def tearDown(self):
+        self.setUp()
+        importlib.reload(curator)
+
+    def test_a_label_survives_a_move_in_preview(self):
+        c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k")          # MODE=preview, the default
+        overrides = {"key-Pip": {"label": "curator-kids", "rk": "old"}}
+        moved = a_title("new", "Pip")                                         # the new item a move makes, no label
+        server = c.SERVER = LabelServer({"Kids Movies": [moved]})
+        for _ in range(2):                                                    # and still on the next night
+            self.assertEqual(c.sync_override(moved, overrides, "Kids Movies", "movie"), "curator-kids")
+        self.assertEqual((c.SERVER.writes, overrides["key-Pip"]["rk"]), ([], "old"))   # put back once live
+        live = reloaded(**self.LIVE)                                          # the same module, started again
+        live.SERVER = server
+        self.assertEqual(live.sync_override(moved, overrides, "Kids Movies", "movie"), "curator-kids")
+        self.assertEqual((moved["labels"], overrides["key-Pip"]["rk"]), (["curator-kids"], "new"))
+        moved["labels"] = []                                                  # you took it off the same item
+        self.assertIsNone(live.sync_override(moved, overrides, "Kids Movies", "movie"))
+        self.assertEqual(overrides, {})
+
+    def night(self, titles, radarr, labels=None, **env):
+        """One nightly run with the Simple rules; returns the module, the moves asked of Radarr and the state."""
+        c = reloaded(**{**self.LIVE, **env})
+        c.SERVER = LabelServer(titles)
+        c.SERVER.refresh = lambda *a: None
+        c.time.sleep = lambda s: None
+        moved = []
+
+        def arr(name, path, method="GET", body=None):
+            if method == "PUT":
+                moved.append((body["title"], body["path"]))
+                next(a for a in radarr if a["id"] == body["id"])["path"] = body["path"]
+                return body
+            if path.startswith("/movie/"):
+                return dict(next(a for a in radarr if str(a["id"]) == path.split("/")[2].split("?")[0]))
+            return radarr
+        c.arr = arr
+        c.run_once()
+        return c, moved, c.load("decisions.json", {})
+
+    def kids_folder(self):
+        """A Kids library sorted by hand: a cartoon, a drama the Simple rules keep out, and an R-rated film."""
+        titles = {"Kids Movies": [a_title("1", "Balloon Day"), a_title("2", "Quiet Harbour", "PG", ("Drama",)),
+                                  a_title("3", "Ledger of Smoke", "R", ("Crime",))], "Movies": []}
+        for i, t in enumerate(titles["Kids Movies"]):
+            t["ids"] = {"tmdb": str(900001 + i)}
+        radarr = [{"id": i + 1, "title": t["title"], "tmdbId": 900001 + i, "path": f"/data/Movies/_Kids/{t['title']}"}
+                  for i, t in enumerate(titles["Kids Movies"])]
+        return titles, radarr
+
+    def test_a_title_you_put_in_kids_waits_for_you_instead_of_moving_out(self):
+        titles, radarr = self.kids_folder()
+        c, moved, decisions = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        # only the R-rated film moves out by itself; the drama stays where you put it and waits on the page
+        self.assertEqual(moved, [("Ledger of Smoke", "/data/Movies/Ledger of Smoke")])
+        self.assertTrue(decisions["key-Quiet Harbour"].get("held"))
+        self.assertFalse(decisions["key-Balloon Day"].get("held") or decisions["key-Ledger of Smoke"].get("held"))
+        self.assertEqual([k for k, _ in c.pending_decisions()], ["key-Quiet Harbour"])
+        self.assertIn("curator_pending_decisions 1", c.metrics_text())
+        page = c.render_page()
+        self.assertIn("In your Kids library", page)
+        self.assertIn("Keep in Kids", page)
+        self.assertIn("Take out", page)
+        # Keep: your kids label, and it leaves the list; the next night moves nothing
+        c.set_force_label("key-Quiet Harbour", "Movies", "curator-kids")
+        c2, moved, decisions = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        self.assertEqual((moved, c2.pending_decisions()), ([], []))
+        self.assertFalse(decisions["key-Quiet Harbour"].get("held"))
+
+    def test_a_label_taken_off_on_the_server_brings_the_title_back_to_the_page(self):
+        titles, radarr = self.kids_folder()
+        c, _, decisions = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        c.save("answers.json", {"key-Quiet Harbour": {"label": "curator-kids", "title": "Quiet Harbour (2000)",
+                                                       "when": "2026-01-10T19:42:00+00:00"}})   # Keep in Kids, pressed
+        c.set_force_label("key-Quiet Harbour", "Movies", "curator-kids")
+        c, _, _ = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        self.assertEqual(c.pending_decisions(), [])
+        titles["Kids Movies"][1]["labels"] = []                               # later taken off in Jellyfin
+        c, moved, _ = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        self.assertEqual((moved, [k for k, _ in c.pending_decisions()]), ([], ["key-Quiet Harbour"]))
+
+    def test_take_out_then_undo_leaves_no_stale_doubt(self):
+        titles, radarr = self.kids_folder()
+        c, _, decisions = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        radarr[1]["path"] = "/data/Movies/Quiet Harbour"                       # Take out moved it
+        found = c.set_force_label("key-Quiet Harbour", "Movies", None)
+        self.assertEqual(c.apply_now("key-Quiet Harbour", decisions["key-Quiet Harbour"], None, found),
+                         "already in the right library")
+        self.assertEqual(c.pending_decisions(), [])
+        radarr[:] = [a for a in radarr if a["title"] != "Quiet Harbour"]       # gone from Radarr: no doubt left either
+        d = c.load("decisions.json", {})
+        d["key-Quiet Harbour"]["held"] = True
+        c.save("decisions.json", d)
+        c, _, decisions = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        self.assertFalse(decisions["key-Quiet Harbour"].get("held"))
+
+    def test_preview_moves_say_which_titles_wait(self):
+        titles, radarr = self.kids_folder()
+        with mock.patch("builtins.print") as out:
+            self.night(titles, radarr, RULES_MIDDLE="not-kids", MOVES="preview")
+        said = "\n".join(str(a.args[0]) for a in out.call_args_list if a.args)
+        self.assertIn("would move to Movies: Ledger of Smoke", said)
+        self.assertNotIn("would move to Movies: Quiet Harbour", said)
+        self.assertIn("wait for you on the page", said)
+        self.assertIn("Quiet Harbour", said)
+
+    def test_undo_never_moves_a_title_out_of_kids(self):
+        titles, radarr = self.kids_folder()
+        c, _, decisions = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        found = c.set_force_label("key-Quiet Harbour", "Movies", "curator-kids")
+        c.arr = lambda name, path, method="GET", body=None: self.fail("nothing should move") if method == "PUT" else radarr
+        self.assertEqual(c.apply_now("key-Quiet Harbour", decisions["key-Quiet Harbour"], "curator-kids", found),
+                         "already in the right library")
+        found = c.set_force_label("key-Quiet Harbour", "Movies", None)       # Clear my label / Undo
+        self.assertIn("waits for you", c.apply_now("key-Quiet Harbour", decisions["key-Quiet Harbour"], None, found))
+        self.assertEqual([k for k, _ in c.pending_decisions()], ["key-Quiet Harbour"])
+
+    def test_the_find_page(self):
+        c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k")
+        sure = {"confidence": "high", "reason": "r", "source": "m", "year": 2014, "library": "Movies"}
+        c.save("decisions.json", {"a": {**sure, "verdict": "kids", "title": "Balloon Day"},
+                                  "b": {**sure, "verdict": "not-kids", "title": "Ledger of Smoke"},
+                                  "c": {**sure, "verdict": "kids", "title": "Pip <b>"}})
+        c.save("overrides.json", {"b": {"label": "curator-kids", "rk": "2"}})
+        found = c.render_find("balloon")
+        self.assertIn("Balloon Day (2014)", found)
+        self.assertNotIn("Ledger of Smoke", found)
+        self.assertIn("Not for kids</button>", found)                          # Curator says kids: offer the other
+        mine = c.render_find("")                                              # no search: every title you labelled
+        self.assertIn("Ledger of Smoke (2014)", mine)
+        self.assertIn("Clear my label", mine)
+        self.assertNotIn("Balloon Day", mine)
+        self.assertIn("Pip &lt;b&gt;", c.render_find("pip"))                  # escaped
+        self.assertIn("&lt;script&gt;", c.render_find("<script>"))
+        self.assertIn("No title matches", c.render_find("<script>"))
+        self.assertEqual(len(c.find_titles("x" * 500)), 0)                    # a long search is cut, not an error
+        self.assertIn('action="/find"', c.render_page())                      # the decide page links to it
+        self.assertEqual(c.back_to({"from": "find", "q": "Balloon Day"}), "/find?q=Balloon+Day")
+        self.assertEqual(c.back_to({"from": "//evil.example"}), "/")
 
 
 class TmdbLinks(unittest.TestCase):

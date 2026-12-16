@@ -3,6 +3,39 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.6.0
+
+Curator no longer takes titles out of a Kids library on its own, and you can label any title from its page.
+Upgrading is recommended; nothing needs to be done by hand.
+
+**Changed**
+- A title in a Kids library that Curator thinks isn't for kids is no longer moved out at night. It stays where
+  it is and waits on the decide page under **In your Kids library, Curator has doubts**, with **Keep in Kids**
+  and **Take out**. Titles with an adult rating (PG-13, R, TV-MA and so on) still move out by themselves. The
+  log lists the titles that wait. Undo on the decide page no longer moves a title out of a Kids library
+  either: it waits on the page again.
+- **Find any title** at the top of the decide page opens a new **Find a title** page: search any title Curator
+  has judged and press **For kids** or **Not for kids**, without opening the media server's edit menus. With
+  nothing typed it lists every title you labelled, each with **Clear my label**.
+- The `curator_pending_decisions` metric, the count on the decide page and the weekly email include the
+  titles that wait in a Kids library, so the count can jump after the first night on 1.6.0 (most of all with
+  moves still on preview, where nothing was moved out before).
+- The **Ask me** choice for in-between titles no longer says they are kept out of kids: one already in a Kids
+  library stays there while it waits.
+
+**Fixed**
+- In preview, a label of yours on a title that had been moved was forgotten the night after. It is now kept
+  until Curator is live and can put it back on the moved title.
+
+**Tests**
+- New tests for titles that wait in a Kids library, Undo, the Find page (login, escaping, a long search) and
+  the label kept in preview.
+
+**Docs**
+- The README's "Already have a Kids library?" and "Your own labels", the feature guide, Going live and
+  Troubleshooting describe the above. New picture of the Find page; the decide page, email and Tools pictures
+  are retaken.
+
 ## 1.5.2
 
 A clearer message for a common Plex address mistake. Upgrading is optional; nothing needs to be done by hand.

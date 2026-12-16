@@ -46,7 +46,8 @@ Things to know before you start:
    console).
 2. **Turn on `MODE`.** Curator judges and labels every title. Nothing moves yet. Give it a few days: look at
    the labels on your server and settle the unsure titles on the decide page.
-3. **Turn on `MOVES`** when the `would move to` lines in the log look right.
+3. **Turn on `MOVES`** when the `would move to` lines in the log look right. Titles already in a Kids folder
+   that Curator doubts are listed as `stay and wait for you on the page`: they won't move.
 4. **Match check and logo check**, when their lists look right. These two are on the **Advanced** step of
    the Settings page (**Wrong matches** and **Wrong title logos**: Preview, Live or Off), or `MATCH_FIX` and
    `LOGO_CHECK` in `.env`.
@@ -100,9 +101,10 @@ With Claude or a model of your own, the first live run sends every undecided tit
 night, and with Claude it stops when the monthly budget is reached. Later runs only look at new arrivals.
 The last line of the run says how many titles were sent and what has been spent this month.
 
-Then open Curator's page. Titles it was unsure about wait there with two buttons each.
+Then open Curator's page. Titles it was unsure about wait there with two buttons each, and so do titles
+already in a Kids library that it thinks aren't for kids: it leaves those where they are until you choose.
 
-<img src="images/decide.png" width="560" alt="The decide page with five titles waiting">
+<img src="images/decide.png" width="560" alt="The decide page: two titles in the Kids library it has doubts about, then five it wasn't sure of">
 
 If you set up the [weekly email](features.md#the-weekly-email), it tells you when something is waiting:
 
@@ -114,7 +116,7 @@ If you set up the [weekly email](features.md#the-weekly-email), it tells you whe
   `compose.yaml`, `.env` or the Unraid template no longer counts once the Tools page has been used.
   Otherwise put the `#` back (or choose `preview` on Unraid) and apply it. Curator stops changing things.
   Labels already written and titles already moved stay as they are.
-- To overrule Curator on one title, label it yourself on the media server; see
-  [Your own labels](features.md#your-own-labels). Your label always wins.
+- To overrule Curator on one title, find it with **Find any title** on Curator's page, or label it yourself on
+  the media server; see [Your own labels](features.md#your-own-labels). Your label always wins.
 
 Next: [Using each feature](features.md).

@@ -11,6 +11,7 @@ folder that is gone when the demo stops.
     /email    the weekly email         /tools    the Tools page
     /updates  the Updates page, with a made-up newer version (its banner starts dismissed)
     /ages     the Age groups page: one kids library split for a 4-year-old and a 7-year-old
+    /find     the Find page: the titles labelled by hand; search for any title to label it
 """
 import datetime as dt
 import json
@@ -64,9 +65,9 @@ def filled(data_dir, settings=False):
 
 
 def titles():
-    """Invented titles: five the judge was unsure about, and a week's worth it was sure of. Two of the unsure ones
-    show what a rating filter gets wrong: an old G-rated film that would frighten a young child, and an unrated
-    one it would block."""
+    """Invented titles: five the judge was unsure about, two someone put in a Kids library by hand that it doubts,
+    and a week's worth it was sure of. Two of the unsure ones show what a rating filter gets wrong: an old G-rated
+    film that would frighten a young child, and an unrated one it would block."""
     now = dt.datetime.now(dt.timezone.utc)
     unsure = [
         ("Captain Marmalade and the Sky Pirates", 2019, "Movies", "kids",
@@ -88,6 +89,14 @@ def titles():
         out[f"demo-{i}"] = {"title": title, "year": year, "library": library, "verdict": verdict, "confidence": "low",
                             "reason": reason, "parent_note": note, "source": "demo",
                             "decided": (now - dt.timedelta(days=1, hours=i)).isoformat(timespec="seconds")}
+    held = [("Sergeant Puddle's Night Watch", 2009, "Movies",
+             "A PG war comedy: the jokes are gentle, but a battle and a soldier's death are on screen."),
+            ("Puffin Bay Rescue", 2016, "TV Shows",
+             "TV-PG rescue stories, mostly gentle; a two-part storm story has a child nearly drowning.")]
+    for i, (title, year, library, reason) in enumerate(held):
+        out[f"demo-held-{i}"] = {"title": title, "year": year, "library": library, "verdict": "not-kids",
+                                 "confidence": "high", "reason": reason, "parent_note": "", "source": "demo",
+                                 "held": True, "decided": (now - dt.timedelta(days=1, hours=8 + i)).isoformat(timespec="seconds")}
     sure = [("Pip and the Paper Boat", 2020, "Movies", "kids"), ("Harbour Street", 2018, "TV Shows", "not-kids"),
             ("The Great Marble Race", 2023, "Movies", "kids"), ("Ledger of Smoke", 2017, "Movies", "not-kids"),
             ("Tiny Tractors", 2022, "TV Shows", "kids"), ("Northern Line", 2015, "TV Shows", "not-kids"),
@@ -117,6 +126,10 @@ AGES = {"demo-0": ("Captain Marmalade and the Sky Pirates", "Movies", 7, False),
         "demo-sure-8": ("Balloon Day", "Movies", 4, False)}
 write("ages.json", {k: {"label": f"age-{a}", "own": own, "rk": k, "title": t, "library": lib}
                     for k, (t, lib, a, own) in AGES.items()})
+# Titles labelled by hand: two on the decide page, and one in Plex that overrules the judge (the Find page lists them).
+write("overrides.json", {"demo-sure-0": {"label": "kids", "rk": "demo-sure-0"},
+                         "demo-sure-1": {"label": "not-kids", "rk": "demo-sure-1"},
+                         "demo-sure-7": {"label": "kids", "rk": "demo-sure-7"}})
 write("answers.json", {
     "demo-sure-0": {"label": "kids", "title": "Pip and the Paper Boat (2020)", "when": "2026-01-10T19:42:00+00:00"},
     "demo-sure-1": {"label": "not-kids", "title": "Harbour Street (2018)", "when": "2026-01-10T19:41:00+00:00"}})
@@ -127,7 +140,20 @@ import pagekit as pk  # noqa: E402
 
 # A click is remembered in the temporary folder and goes no further.
 curator.set_force_label = lambda key, library, label: [{"id": key, "ids": {}, "labels": []}]
-curator.apply_now = lambda key, d, label, found: "demo: nothing was moved"
+
+
+def apply_now(key, d, label, found):
+    """A click is remembered as your label, so the title leaves the list; nothing is moved."""
+    overrides = curator.load("overrides.json", {})
+    if label:
+        overrides[key] = {"label": label, "rk": key}
+    else:
+        overrides.pop(key, None)
+    curator.save("overrides.json", overrides)
+    return "demo: nothing was moved"
+
+
+curator.apply_now = apply_now
 
 
 def set_age(key, group):
@@ -160,6 +186,8 @@ curator.LOG_LINES.extend(f"2026-01-11 {line}" for line in (
     "02:15:38 TV Shows: 96 titles, 2 new",
     "02:15:39 would move to Kids Movies: Pip and the Paper Boat (2020)",
     "02:15:39 would move to Kids TV: Tiny Tractors (2022)",
+    "02:15:39 in Kids Movies but judged not for kids, so they stay and wait for you on the page (1): "
+    "Sergeant Puddle's Night Watch (2009)",
     "02:15:40 preview: 11 titles would be sent to Claude; exact data in /data/preview.jsonl",
     "02:15:40 run done: 0 titles sent to Claude this run; this month 37 titles, $0.0600 of $1.00"))
 # A made-up newer version for the Updates page. Check now answers from this list: the demo never asks GitHub. The
@@ -220,7 +248,8 @@ def main():
     pk.start_server(PORT, Demo)
     print(f"Curator demo on port {PORT}: made-up titles, nothing is contacted, nothing is kept.\n"
           "  /  the decide page   /setup  the setup page   /settings  Settings   /email  the weekly email   "
-          "/tools  the Tools page   /ages  Age groups   /code  the setup-code page   /updates  the Updates page", flush=True)
+          "/tools  the Tools page   /ages  Age groups   /find  Find a title   /code  the setup-code page   "
+          "/updates  the Updates page", flush=True)
     try:
         while True:
             time.sleep(3600)

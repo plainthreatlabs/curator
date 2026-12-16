@@ -60,15 +60,29 @@ The README has the [full list of settings](../README.md#settings).
 
 ## Your own labels
 
-**What it does.** You overrule Curator on any title by labelling it yourself. Your label always wins,
-Curator remembers it, and with Claude or your own model your labelled titles become examples of your taste.
+**What it does.** You overrule Curator on any title by labelling it yourself. Your label always wins:
+Curator moves the title to match and keeps it there, puts your label back when a move makes a new item on
+the server, and with Claude or your own model your labelled titles become examples of your taste.
+
+**Your sorting is kept.** Curator never takes a title out of a Kids library by itself unless it has an adult
+rating (PG-13, R, TV-MA and so on), whether you put it there or Curator did. If it thinks one isn't for kids,
+the title stays and waits on [the decide page](#the-decide-page) under **In your Kids library, Curator has
+doubts**, with **Keep in Kids** (your `kids` label) and **Take out** (your `not-kids` label). Until you
+choose, a child's account that can see the Kids library still sees it. Curator takes its parent tip off, and
+with [age groups](age-groups.md) its own age label too, so an account limited to age labels doesn't see it.
 
 | Server | For kids | Not for kids |
 |---|---|---|
 | Plex (a label) | `kids` | `not-kids` |
 | Jellyfin, Emby (a tag) | `curator-kids` | `curator-not-kids` |
 
-**How to label a title.** The menu names can differ a little between versions.
+**How to label a title on Curator's page.** Type part of its name in **Find any title** at the top of the
+decide page and press **Find**. Each title has **For kids** and **Not for kids**, and **Clear my label** once
+it has yours. With nothing typed, **Find** lists every title you labelled. Only titles Curator has judged are
+listed, so in preview with Claude or a model the list stays empty until you go live (with Simple it fills in
+preview too).
+
+**How to label a title on the server.** The menu names can differ a little between versions.
 
 - **Plex:** open the title, click the pencil (**Edit**), choose **Sharing**, type the label in **Labels**
   and save.
@@ -78,15 +92,24 @@ Curator remembers it, and with Claude or your own model your labelled titles bec
 **What happens next.** Curator sees the label at its next nightly run and moves the title to the right
 library (when `MOVES` is live). To have it happen now, [run it once](#running-a-command).
 
-**To undo.** Remove your label. Curator's own call (`ai-kids` or `ai-not-kids`) counts again.
+**To undo.** Remove your label, or press **Clear my label** on the Find page. Curator's own call (`ai-kids`
+or `ai-not-kids`) counts again, except that a title in a Kids library that Curator thinks isn't for kids stays
+there and waits for you on the decide page.
 
 `LABEL_KIDS` and `LABEL_NOT_KIDS` change the names. Don't edit the `ai-` labels: Curator writes those
 itself and overwrites them.
 
 ## The decide page
 
-**What it does.** Titles that Curator was unsure about wait on its page, each with its guess, the reason,
-and two buttons: **For kids** and **Not for kids**.
+**What it does.** Two kinds of title wait on its page, each with Curator's guess, the reason and two buttons:
+
+- **In your Kids library, Curator has doubts:** a title in a Kids library that Curator thinks isn't for kids.
+  It stays where it is until you press **Keep in Kids** or **Take out**.
+- **Claude wasn't sure** (or the model, or the rules): a title Curator couldn't call, with **For kids** and
+  **Not for kids**.
+
+**Find any title** at the top finds any other title to label it yourself; see
+[Your own labels](#your-own-labels).
 
 **Open it.** `http://localhost:8080` on the machine that runs Curator, or `http://<that machine's
 address>:8080` from another device if your install publishes the port (the Unraid and NAS guides do). It
@@ -102,7 +125,8 @@ A title has the link once a nightly run has seen its TMDb id on your server; one
 text.
 
 **To undo.** Your last 15 answers are listed under **Your recent decisions**, each with an **Undo** button.
-Undo takes your label off and puts the title back where Curator's own guess says.
+Undo takes your label off and puts the title back where Curator's own guess says, except that a title in a
+Kids library is never taken out by Undo: it waits on the page again.
 
 With `JUDGE=rules` and `RULES_MIDDLE=ask`, expect a long list the first time: every in-between title waits
 here until you choose.

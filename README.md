@@ -11,7 +11,7 @@ following rules you write in plain language; see [Who decides](#who-decides).
 It starts in preview: it lists what it would do and changes nothing on your server until you switch it to
 live. With Claude it stops at a monthly budget you set (US$1 unless you change it).
 
-<img src="docs/images/decide.png" width="520" alt="Curator's page: five titles waiting, each with a For kids and a Not for kids button">
+<img src="docs/images/decide.png" width="520" alt="Curator's page: two titles in the Kids library it has doubts about, each with Keep in Kids and Take out, then five it wasn't sure of, each with For kids and Not for kids">
 
 It is a small Python program in one container. It is not affiliated with Plex, Jellyfin, Emby, Anthropic,
 Radarr, Sonarr or Tautulli.
@@ -24,6 +24,8 @@ sorting each title.
 
 | | A Kids folder you fill by hand | With Curator |
 |---|---|---|
+| The titles you already sorted | Stay where you put them | Stay where you put them: Curator never takes a title out of a Kids library by itself, unless it has an adult rating (PG-13, R, TV-MA and so on). One it has doubts about waits on its page with **Keep in Kids** and **Take out** |
+| Changing your mind about one title | Move its files, or change its tag, by hand | Find it on Curator's page and press **For kids** or **Not for kids**: it is moved, and stays your choice even after a move or a new file |
 | A title someone else adds or requests | Usually lands in the main folder (the default root folder in Radarr, Sonarr and request apps) until you move it | Sorted overnight once Curator is live, and moved through Radarr/Sonarr so their records stay right |
 | The library you already have | Sorted one title at a time | Gone through in the first nights after you switch Curator to live; preview lists what it would do first |
 | An old film rated G that frightens a four-year-old, or a film with no rating at all | The rating decides, here and in the servers' own parental limits: let in, or blocked | With Claude or a model of your own, judged on what happens in it; the ones it isn't sure of wait for you on a small page |
@@ -45,8 +47,8 @@ The demo shows every page with made-up titles. It asks for no login, contacts no
 docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
 ```
 
-Open <http://localhost:8080> for the decide page, `/setup` for the setup page, `/ages` for age groups,
-`/settings` and `/email`.
+Open <http://localhost:8080> for the decide page, `/find` to find a title and label it, `/setup` for the
+setup page, `/ages` for age groups, `/settings` and `/email`.
 The pictures in these guides come from it. The demo has no login, so it listens on this computer only.
 
 ## Which server does what
@@ -76,7 +78,8 @@ Every night, in this order (step 5 is Plex only):
    and so on) are not-kids without asking. Everything else goes to Claude once; the answer is kept and only
    asked again if the title's facts change.
 3. **Moves titles** between the main folder and the Kids folder by asking Radarr/Sonarr, so their records
-   stay right.
+   stay right. A title already in a Kids folder is only taken out by itself when it has an adult rating; any
+   other it doubts stays there and waits for you on its page.
 4. **Writes parent tips** (optional): for a kids title with a scary or sad moment, a short note at the top
    of its summary.
 5. **Builds Most Watched collections** from Tautulli's history (optional).
@@ -99,14 +102,28 @@ What is planned next is in [ROADMAP.md](ROADMAP.md).
 
 ## Your own labels
 
-**Your own labels always win.** Label a title and Curator follows it, remembers it, and gives your labelled
-titles to Claude as examples of your taste. Where to click on each server is in
-[Using each feature](docs/features.md#your-own-labels).
+**Your own labels always win.** Mark a title for kids or not for kids and Curator follows it from then on:
 
-- **Plex:** the labels `kids` and `not-kids`.
-- **Jellyfin and Emby:** the tags `curator-kids` and `curator-not-kids`. The prefix is there because these
-  servers fill a title's tags with keywords from TMDb, and `kids` is one of them. `LABEL_KIDS` and
-  `LABEL_NOT_KIDS` change the names.
+- **It moves the title to match**, and never moves it back.
+- **It keeps your choice through moves.** A move can make a new item on the server, without its labels;
+  Curator puts yours back on it.
+- **It learns from it.** With Claude or a model, your labelled titles are sent as examples of your taste, so
+  it leans the same way on a sequel or a title like it.
+- **It leaves your sorting alone.** Curator never takes a title out of a Kids library by itself unless it has
+  an adult rating. One it has doubts about waits for you instead, with **Keep in Kids** and **Take out**.
+
+Label a title either way:
+
+- **On Curator's page:** type part of its name in **Find any title** and press **For kids** or **Not for
+  kids**. With nothing typed, **Find** lists the titles you labelled, each with **Clear my label** (a label
+  put on in the server shows there after the next nightly run). The page lists the titles Curator has judged,
+  so in preview with Claude or a model it stays empty until you go live.
+- **On the server:** Plex: the labels `kids` and `not-kids`. Jellyfin and Emby: the tags `curator-kids` and
+  `curator-not-kids`. The prefix is there because these servers fill a title's tags with keywords from
+  TMDb, and `kids` is one of them. `LABEL_KIDS` and `LABEL_NOT_KIDS` change the names. Where to click on
+  each server is in [Using each feature](docs/features.md#your-own-labels).
+
+<img src="docs/images/find.png" width="520" alt="The Find a title page: every title labelled by hand, with your label, Curator's call, and buttons to change or clear it">
 
 Curator's own calls show as `ai-kids` / `ai-not-kids`. On Jellyfin and Emby it adds them next to the tags
 already there and locks the item's tags, so a "replace all metadata" refresh can't drop them (the keyword
@@ -363,8 +380,8 @@ a field for ratings from another country's system, written exactly as your serve
 a kids genre and another rating or none, mostly PG and unrated animation and family films, follows
 `RULES_MIDDLE`:
 
-- `ask` (default): they wait on the decide page and stay out of kids until you choose. Expect a long list
-  the first time.
+- `ask` (default): they wait on the decide page until you choose. One in the main library stays out of kids
+  meanwhile; one already in a Kids library stays there. Expect a long list the first time.
 - `kids` or `not-kids`: those titles all go that way, and you correct the exceptions with your own labels.
 
 Rules decide in preview too, since nothing is sent anywhere, so a preview run shows the moves they would
@@ -372,9 +389,11 @@ make. If you switch to a model later, titles the rules decided are judged again.
 
 ## The decide page
 
-Port 8080 lists the titles Claude was unsure about, each with two buttons. A click labels the title on the
-server and moves it straight away (when `MOVES` is live). A title's name links to its page on TMDb, for
-when you don't know it. Your last answers are listed below with an **Undo** button each. With age groups on, the **Age groups** link at the top opens a second
+Port 8080 lists the titles that wait for you, each with two buttons: titles in a Kids library that Curator
+has doubts about (**Keep in Kids**, **Take out**), and titles Claude was unsure about (**For kids**, **Not
+for kids**). A click labels the title on the server and moves it straight away (when `MOVES` is live). A
+title's name links to its page on TMDb, for when you don't know it. Your last answers are listed below with
+an **Undo** button each, and **Find any title** at the top labels any title Curator has judged. With age groups on, the **Age groups** link at the top opens a second
 page behind the same login: every kids title under its group, with a way to move it to another one.
 
 The page can change your library, so it is never open to whoever can reach the port, and you should not

@@ -418,7 +418,7 @@ def check_folder(url, key, path):
 JUDGES = {"rules": "Simple: ratings and genres decide (free, nothing to set up)",
           "llm": "A free AI service, or a model on your own machine",
           "claude": "Claude (best judgement; needs an Anthropic API key and costs a little)"}
-MIDDLES = (("ask", "Ask me: they wait on Curator's page, kept out of kids until I choose"),
+MIDDLES = (("ask", "Ask me: they wait on Curator's page until I choose"),
            ("kids", "Count them as kids"), ("not-kids", "Keep them out of kids"))
 # The rules' tick boxes. The ones ticked on a new setup are Curator's own defaults (RULES_KIDS_RATINGS,
 # RULES_KIDS_GENRES); ratings from another country's system go in the field under the boxes.
