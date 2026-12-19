@@ -12,6 +12,9 @@ folder that is gone when the demo stops.
     /updates  the Updates page, with a made-up newer version (its banner starts dismissed)
     /ages     the Age groups page: one kids library split for a 4-year-old and a 7-year-old
     /find     the Labelled titles page: the titles labelled by hand; search for any title to label it
+
+The demo shows Claude deciding. With JUDGE=rules in the environment (docker run -e JUDGE=rules ...) it shows
+the free Simple rules instead: more titles wait on the decide page, and one button there settles them.
 """
 import datetime as dt
 import json
@@ -64,47 +67,81 @@ def filled(data_dir, settings=False):
     return w
 
 
+RULES = os.environ.get("JUDGE") == "rules"      # the free Simple rules: more titles wait, and the reasons are plain
+
+
 def titles():
-    """Invented titles: five the judge was unsure about, two someone put in a Kids library by hand that it doubts,
-    and a week's worth it was sure of. Two of the unsure ones show what a rating filter gets wrong: an old G-rated
-    film that would frighten a young child, and an unrated one it would block."""
+    """Invented titles: the ones the judge was unsure about, two someone put in a Kids library by hand that it
+    doubts, and a week's worth it was sure of. Two of the unsure ones show what a rating filter gets wrong: an
+    old G-rated film that would frighten a young child, and an unrated one it would block. With the Simple rules
+    every in-between title waits, so the list is longer."""
     now = dt.datetime.now(dt.timezone.utc)
     unsure = [
-        ("Captain Marmalade and the Sky Pirates", 2019, "Movies", "kids",
+        ("Captain Marmalade and the Sky Pirates", 2019, "Movies", "PG", ["Animation", "Adventure"], "kids",
          "A PG animated adventure with slapstick sword fights and one frightening storm scene.",
          "The storm at sea about an hour in is loud and dark; younger children may want company for it."),
-        ("Midnight at the Wax Museum", 2014, "Movies", "not-kids",
+        ("Midnight at the Wax Museum", 2014, "Movies", "PG", ["Comedy", "Family"], "not-kids",
          "A PG spooky comedy: the humour is aimed at families, but the wax figures coming alive may be too much.", ""),
-        ("The Lantern Keepers", 2022, "TV Shows", "not-kids",
+        ("The Lantern Keepers", 2022, "TV Shows", "TV-PG", ["Fantasy", "Family"], "not-kids",
          "A TV-PG fantasy series; early episodes are light, later ones have battles and a character's death.", ""),
-        ("The Hollow at Bramble Hill", 1986, "Movies", "not-kids",
+        ("The Hollow at Bramble Hill", 1986, "Movies", "G", ["Fantasy", "Family"], "not-kids",
          "Rated G, but from the 1980s, when G allowed more: a long chase through dark woods by a goblin, and a pet's "
          "death on screen. Likely too frightening for a 4- or 7-year-old.", ""),
-        ("Two Keepers of Gull Point", 1953, "Movies", "kids",
+        ("Two Keepers of Gull Point", 1953, "Movies", "unrated", ["Comedy"], "kids",
          "Not rated, as many older films are: a gentle comedy about twin sisters who keep a lighthouse. Nothing "
          "frightening; a little slow for the youngest.", ""),
     ]
+    if RULES:      # the rules can't tell, so each of these stays out of Kids until someone chooses
+        unsure = [(title, year, library, rating, genres, "not-kids",
+                   f"Rated {rating} with genre {', '.join(g for g in genres if g in ('Animation', 'Family'))}: "
+                   "the rules can't tell, so it's yours to decide.", "")
+                  for title, year, library, rating, genres, *_ in unsure[:4] + [
+                      ("The Clockwork Circus", 2011, "Movies", "PG", ["Family", "Fantasy"]),
+                      ("Otter Lane", 2017, "TV Shows", "TV-PG", ["Family"]),
+                      ("Marlow and the Moon", 2020, "Movies", "PG", ["Animation"]),
+                      ("The Paper Lighthouse", 2008, "Movies", "PG", ["Family", "Drama"])]]
     out = {}
-    for i, (title, year, library, verdict, reason, note) in enumerate(unsure):
+    for i, (title, year, library, rating, genres, verdict, reason, note) in enumerate(unsure):
         out[f"demo-{i}"] = {"title": title, "year": year, "library": library, "verdict": verdict, "confidence": "low",
-                            "reason": reason, "parent_note": note, "source": "demo",
-                            "decided": (now - dt.timedelta(days=1, hours=i)).isoformat(timespec="seconds")}
-    held = [("Sergeant Puddle's Night Watch", 2009, "Movies",
+                            "reason": reason, "parent_note": note, "source": "demo", "rating": rating, "genres": genres,
+                            "in_kids": False, "decided": (now - dt.timedelta(days=1, hours=i)).isoformat(timespec="seconds")}
+    if not RULES:      # the age group each kids guess would go in, as on the Age groups page
+        out["demo-0"]["min_age"], out["demo-4"]["min_age"] = 7, 4
+    held = [("Sergeant Puddle's Night Watch", 2009, "Movies", "PG", ["Comedy", "War"],
              "A PG war comedy: the jokes are gentle, but a battle and a soldier's death are on screen."),
-            ("Puffin Bay Rescue", 2016, "TV Shows",
+            ("Puffin Bay Rescue", 2016, "TV Shows", "TV-PG", ["Adventure", "Drama"],
              "TV-PG rescue stories, mostly gentle; a two-part storm story has a child nearly drowning.")]
-    for i, (title, year, library, reason) in enumerate(held):
+    for i, (title, year, library, rating, genres, reason) in enumerate(held):
         out[f"demo-held-{i}"] = {"title": title, "year": year, "library": library, "verdict": "not-kids",
-                                 "confidence": "high", "reason": reason, "parent_note": "", "source": "demo",
-                                 "held": True, "decided": (now - dt.timedelta(days=1, hours=8 + i)).isoformat(timespec="seconds")}
-    sure = [("Pip and the Paper Boat", 2020, "Movies", "kids"), ("Harbour Street", 2018, "TV Shows", "not-kids"),
-            ("The Great Marble Race", 2023, "Movies", "kids"), ("Ledger of Smoke", 2017, "Movies", "not-kids"),
-            ("Tiny Tractors", 2022, "TV Shows", "kids"), ("Northern Line", 2015, "TV Shows", "not-kids"),
-            ("Moss and Acorn", 2021, "TV Shows", "kids"), ("The Quiet Orchard", 2019, "Movies", "not-kids"),
-            ("Balloon Day", 2024, "Movies", "kids")]
-    for i, (title, year, library, verdict) in enumerate(sure):
+                                 "confidence": "high", "reason": f"Rated {rating}, no kids genre." if RULES else reason,
+                                 "parent_note": "", "source": "demo", "held": True, "rating": rating, "genres": genres,
+                                 "in_kids": True, "decided": (now - dt.timedelta(days=1, hours=8 + i)).isoformat(timespec="seconds")}
+    sure = [("Pip and the Paper Boat", 2020, "Movies", "G", ["Animation"], "kids",
+             "A gentle animated story about a paper boat's trip downstream.", ""),
+            ("Harbour Street", 2018, "TV Shows", "TV-PG", ["Drama"], "not-kids",
+             "A TV-PG drama about a family business, with adult themes throughout.", ""),
+            ("The Great Marble Race", 2023, "Movies", "PG", ["Animation", "Family"], "kids",
+             "A bright animated race comedy; the rivalry stays friendly.",
+             "One crash near the end looks serious for a moment before everyone is shown to be fine."),
+            ("Ledger of Smoke", 2017, "Movies", "PG", ["Thriller"], "not-kids",
+             "A slow thriller about fraud: nothing graphic, but nothing in it for children.", ""),
+            ("Tiny Tractors", 2022, "TV Shows", "TV-Y", ["Animation"], "kids",
+             "Short farm stories for the youngest, with songs.", ""),
+            ("Northern Line", 2015, "TV Shows", "TV-PG", ["Drama"], "not-kids",
+             "A TV-PG drama about commuters, made for adults.", ""),
+            ("Moss and Acorn", 2021, "TV Shows", "TV-Y7", ["Animation", "Family"], "kids",
+             "Two woodland friends solve small problems; mild peril, always resolved.", ""),
+            ("The Quiet Orchard", 2019, "Movies", "PG", ["Drama"], "not-kids",
+             "A quiet PG drama about grief, aimed at adults.", ""),
+            ("Balloon Day", 2024, "Movies", "G", ["Animation", "Family"], "kids",
+             "A cheerful story about a town's balloon festival.", "")]
+    for i, (title, year, library, rating, genres, verdict, reason, note) in enumerate(sure):
+        kids_genre = ", ".join(g for g in genres if g in ("Animation", "Family"))
+        plain = f"Rated {rating}, {'genre ' + kids_genre if kids_genre else 'no kids genre'}."
         out[f"demo-sure-{i}"] = {"title": title, "year": year, "library": library, "verdict": verdict,
-                                 "confidence": "high", "reason": "", "parent_note": "", "source": "demo",
+                                 "confidence": "high", "reason": plain if RULES else reason,
+                                 "parent_note": "" if RULES else note, "source": "demo", "rating": rating,
+                                 "genres": genres, "in_kids": False,
                                  "decided": (now - dt.timedelta(days=2, hours=i)).isoformat(timespec="seconds")}
     return out
 
@@ -134,6 +171,8 @@ write("answers.json", {
     "demo-sure-0": {"label": "kids", "title": "Pip and the Paper Boat (2020)", "when": "2026-01-10T19:42:00+00:00"},
     "demo-sure-1": {"label": "not-kids", "title": "Harbour Street (2018)", "when": "2026-01-10T19:41:00+00:00"}})
 filled(DATA).save()          # settings.json, so the decide page has its Settings link
+# Live with moves in preview: the titles here have been judged, and a move is only listed in the log.
+firstrun.write(DATA, {**firstrun.saved(DATA), "MODE": "live"})
 
 import curator  # noqa: E402    (after the data folder is ready: it reads settings.json as it loads)
 import pagekit as pk  # noqa: E402
@@ -178,9 +217,12 @@ curator.run_once = pretend("a run would start here")
 curator.fix_matches = pretend("the match check would run here")
 curator.sweep_kids_leaks = lambda: []
 curator._restart_soon = lambda why: (curator.log(f"demo: {why}; the demo does not restart"), curator._run_lock.release())
-write("status.json", {"last_success": 1768097800, "last_run_ok": 1})      # a made-up night, like the log below
+# A made-up night, like the log below, and what it found for the tally on the decide page.
+write("status.json", {"last_success": 1768097800, "last_run_ok": 1,
+                      "found": {"looked": 508, "kids": 214, "not_kids": 294, "unjudged": 0, "to_kids": 2, "to_main": 0,
+                                "stuck": 0}})
 curator.LOG_LINES.extend(f"2026-01-11 {line}" for line in (
-    "02:15:00 run start, mode=preview, moves=preview, judge=claude, model=claude-haiku-5-5",
+    "02:15:00 run start, mode=live, moves=preview, judge=claude, model=claude-haiku-5-5",
     "02:15:04 match check (preview): 1 title has a different match in Plex than in Radarr",
     "02:15:21 Movies: 412 titles, 9 new",
     "02:15:38 TV Shows: 96 titles, 2 new",
@@ -188,8 +230,7 @@ curator.LOG_LINES.extend(f"2026-01-11 {line}" for line in (
     "02:15:39 would move to Kids TV: Tiny Tractors (2022)",
     "02:15:39 in Kids Movies but judged not for kids, so they stay and wait for you on the page (1): "
     "Sergeant Puddle's Night Watch (2009)",
-    "02:15:40 preview: 11 titles would be sent to Claude; exact data in /data/preview.jsonl",
-    "02:15:40 run done: 0 titles sent to Claude this run; this month 37 titles, $0.0600 of $1.00"))
+    "02:15:40 run done: 11 titles sent to Claude this run; this month 37 titles, $0.0600 of $1.00"))
 # A made-up newer version for the Updates page. Check now answers from this list: the demo never asks GitHub. The
 # banner starts dismissed, so the other pages (and the pictures taken from them) look as they usually do.
 _major, _minor, _ = curator.updates.parse(curator.VERSION)

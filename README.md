@@ -11,7 +11,7 @@ following rules you write in plain language; see [Who decides](#who-decides).
 It starts in preview: it lists what it would do and changes nothing on your server until you switch it to
 live. With Claude it stops at a monthly budget you set (US$1 unless you change it).
 
-<img src="docs/images/decide.png" width="520" alt="Curator's page: two titles in the Kids library it has doubts about, each with Keep in Kids and Take out, then five it wasn't sure of, each with For kids and Not for kids">
+<img src="docs/images/decide.png" width="520" alt="Curator's page: 7 of 508 titles wait for a decision. Two in the Kids library it has doubts about, each with its rating, genres, the reason, Keep in Kids and Take out, then five it wasn't sure of, each with For kids and Not for kids">
 
 It is a small Python program in one container. It is not affiliated with Plex, Jellyfin, Emby, Anthropic,
 Radarr, Sonarr or Tautulli.
@@ -24,6 +24,7 @@ sorting each title.
 
 | | A Kids folder you fill by hand | With Curator |
 |---|---|---|
+| How many titles need you | Every one | Only the ones Curator isn't sure of. Its page counts them against what it looked at (7 of 508 in the picture above), and gives each one's rating, genres and the reason, so an answer takes seconds, on a phone too |
 | The titles you already sorted | Stay where you put them | Stay where you put them: Curator never takes a title out of a Kids library by itself, unless it has an adult rating (PG-13, R, TV-MA and so on). One it has doubts about waits on its page with **Keep in Kids** and **Take out** |
 | Changing your mind about one title | Move its files, or change its tag, by hand | Find it on Curator's page and press **For kids** or **Not for kids**: it is moved, and stays your choice even after a move or a new file |
 | A title someone else adds or requests | Usually lands in the main folder (the default root folder in Radarr, Sonarr and request apps) until you move it | Sorted overnight once Curator is live, and moved through Radarr/Sonarr so their records stay right |
@@ -50,6 +51,9 @@ docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/plainthreatlabs/curator python de
 Open <http://localhost:8080> for the decide page, `/find` to find a title and label it, `/setup` for the
 setup page, `/ages` for age groups, `/settings` and `/email`.
 The pictures in these guides come from it. The demo has no login, so it listens on this computer only.
+
+The demo shows Claude deciding. To see the free Simple rules, where more titles wait and one button settles
+the lot, add `-e JUDGE=rules` before the image's name.
 
 ## Which server does what
 
@@ -381,20 +385,42 @@ a kids genre and another rating or none, mostly PG and unrated animation and fam
 `RULES_MIDDLE`:
 
 - `ask` (default): they wait on the decide page until you choose. One in the main library stays out of kids
-  meanwhile; one already in a Kids library stays there. Expect a long list the first time.
+  meanwhile; one already in a Kids library stays there. Expect a long list the first time: put the ones you
+  want in Kids, then **Leave all out of Kids** on the page answers the rest in one go.
 - `kids` or `not-kids`: those titles all go that way, and you correct the exceptions with your own labels.
 
 Rules decide in preview too, since nothing is sent anywhere, so a preview run shows the moves they would
-make. If you switch to a model later, titles the rules decided are judged again.
+make. A change to the ratings, the genres or the in-between choice reaches the titles the rules already
+decided at the next run, the ones waiting on the page included. If you switch to a model later, titles the
+rules decided are judged again.
 
 ## The decide page
 
-Port 8080 lists the titles that wait for you, each with two buttons: titles in a Kids library that Curator
-has doubts about (**Keep in Kids**, **Take out**), and titles Claude was unsure about (**For kids**, **Not
-for kids**). A click labels the title on the server and moves it straight away (when `MOVES` is live). A
-title's name links to its page on TMDb, for when you don't know it. Your last answers are listed below with
-an **Undo** button each, and **Find any title** at the top labels any title Curator has judged. With age groups on, the **Age groups** link at the top opens a second
-page behind the same login: every kids title under its group, with a way to move it to another one.
+Sorting by hand, every title is yours to place. With Curator, the page on port 8080 is the only part that
+needs you, and it says how little that is: how many titles the last run looked at, how many of them are for
+kids, and how many wait for you (7 of 508 in the picture at the top).
+
+Two kinds of title wait: titles in a Kids library that Curator has doubts about (**Keep in Kids**, **Take
+out**), and titles Claude was unsure about (**For kids**, **Not for kids**, with its guess outlined). Each
+card has the rating, the genres, the reason and the library the title is in now, so most answers need no
+looking up; a title's name links to its page on TMDb for the rest. A click labels the title on the server
+and moves it straight away (when `MOVES` is live).
+
+- **A long list**, as the Simple rules make at first: **Leave all out of Kids** answers every unsure title
+  that is guessed not for kids and sits in a main library. It asks you to confirm first. Nothing moves and
+  nothing is written to your server: Curator stops asking about those titles, until one is judged again.
+  **Ask me about them again** brings them back.
+- **What Curator sorted by itself this week** unfolds the calls it was sure of, each with its reason, so
+  you can check its work without reading the log. A title's name there opens **Labelled titles**, where a
+  button overrules it.
+- Your last answers are listed at the bottom with an **Undo** button each, and **Find any title** at the top
+  labels any title Curator has judged.
+
+<img src="docs/images/decide-phone.png" width="260" alt="The decide page on a phone: 7 of 508 titles are waiting, what the last run found, and the first two titles with their buttons side by side">
+
+With age groups on, a kids guess says which group it would go in, and the **Age groups** link at the top
+opens a second page behind the same login: every kids title under its group, with a way to move it to
+another one.
 
 The page can change your library, so it is never open to whoever can reach the port, and you should not
 expose it to the internet. The example Compose file binds it to `127.0.0.1`. To reach it from other devices

@@ -101,10 +101,12 @@ With Claude or a model of your own, the first live run sends every undecided tit
 night, and with Claude it stops when the monthly budget is reached. Later runs only look at new arrivals.
 The last line of the run says how many titles were sent and what has been spent this month.
 
-Then open Curator's page. Titles it was unsure about wait there with two buttons each, and so do titles
-already in a Kids library that it thinks aren't for kids: it leaves those where they are until you choose.
+Then open Curator's page. The line under the title says how many titles wait for you out of how many the
+run looked at. Titles it was unsure about wait there with two buttons each, and so do titles already in a
+Kids library that it thinks aren't for kids: it leaves those where they are until you choose. If the list
+is long, as with the Simple rules, see [A long list](features.md#the-decide-page).
 
-<img src="images/decide.png" width="560" alt="The decide page: two titles in the Kids library it has doubts about, then five it wasn't sure of">
+<img src="images/decide.png" width="560" alt="The decide page: 7 of 508 titles wait. Two in the Kids library it has doubts about, then five it wasn't sure of, each with its rating, genres and the reason">
 
 If you set up the [weekly email](features.md#the-weekly-email), it tells you when something is waiting:
 

@@ -1,6 +1,8 @@
 """The demo serves every page and keeps its clicks to itself. Run on its own (it loads Curator with the
 demo's settings): python -B -m unittest test_demo"""
 import os
+import subprocess
+import sys
 import time
 import unittest
 import urllib.error
@@ -33,8 +35,11 @@ class Demo(unittest.TestCase):
     def test_pages(self):
         self.assertEqual(demo.curator.NAME, "Plex")
         page = get("/")
-        for part in ("7 titles are waiting", "In your Kids library, Curator has doubts", "Keep in Kids", "Captain Marmalade", "Rated G, but from the 1980s", "Not rated", "Parent tip", "Your recent decisions", 'href="/settings"'):
+        for part in ("7 of 508 titles are waiting", "looked at <b>508</b> titles", "it would move <b>2</b> into Kids",
+                     "PG \u00b7 Animation, Adventure", "Now in Kids Movies", "Now in TV Shows", "for kids, from age 7",
+                     "sorted by itself this week (", "One crash near the end", "In your Kids library, Curator has doubts", "Keep in Kids", "Captain Marmalade", "Rated G, but from the 1980s", "Not rated", "Parent tip", "Your recent decisions", 'href="/settings"'):
             self.assertIn(part, page)
+        self.assertNotIn("leave-out", page)                 # Claude's few unsure titles get an answer each
         self.assertIn("xxxx-xxxx", get("/code"))
         self.assertIn("Decide now", get("/email"))
         self.assertIn("Curator, the week to Sunday 11 January", get("/email"))      # not today: the pictures must not change daily
@@ -55,8 +60,8 @@ class Demo(unittest.TestCase):
         self.assertNotIn("real.example.com", get("/setup?step=server"))
 
     def test_clicks_stay_in_the_demo(self):
-        self.assertIn("6 titles are waiting", post("/decide", key="demo-2", label="kids"))
-        self.assertIn("7 titles are waiting", post("/undo", key="demo-2"))
+        self.assertIn("6 of 508 titles are waiting", post("/decide", key="demo-2", label="kids"))
+        self.assertIn("7 of 508 titles are waiting", post("/undo", key="demo-2"))
         found = get("/find")                                                # your labels, and a search
         for part in ("Pip and the Paper Boat", "The Quiet Orchard", "Your label: for kids", "Clear my label"):
             self.assertIn(part, found)
@@ -92,3 +97,44 @@ class Demo(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SimpleRulesDemo(unittest.TestCase):
+    """JUDGE=rules shows the free Simple rules, where more titles wait. The demo loads Curator with its own
+    settings, so this one runs beside the first, on its own port."""
+    PORT = 18088
+
+    @classmethod
+    def setUpClass(cls):
+        env = dict(os.environ, DEMO_PORT=str(cls.PORT), JUDGE="rules")
+        cls.proc = subprocess.Popen([sys.executable, "-B", "demo.py"], env=env, cwd=os.path.dirname(os.path.abspath(__file__)),
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                urllib.request.urlopen(f"http://127.0.0.1:{cls.PORT}/health", timeout=2).close()
+                return
+            except (urllib.error.URLError, OSError):
+                time.sleep(0.1)
+        cls.tearDownClass()
+        raise AssertionError("the Simple rules demo didn't start")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.wait(timeout=10)
+
+    def ask(self, path="/", **form):
+        req = urllib.request.Request(f"http://127.0.0.1:{self.PORT}{path}", urllib.parse.urlencode(form).encode() if form else None)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.read().decode()
+
+    def test_one_button_for_the_long_list(self):
+        page = self.ask()
+        for part in ("10 of 508 titles are waiting", "The rules weren", "Until you choose: not for kids",
+                     "yours to decide", "Leave all 8 out of Kids"):
+            self.assertIn(part, page)
+        self.assertIn("Yes, leave 8 out of Kids", self.ask("/leave-out", n="8"))
+        page = self.ask("/leave-out", n="8", sure="1")
+        for part in ("2 of 508 titles are waiting", "You left 8 titles out of Kids in one go", "Keep in Kids"):
+            self.assertIn(part, page)
+        self.assertIn("10 of 508 titles are waiting", self.ask("/leave-out", again="1"))

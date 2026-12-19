@@ -55,7 +55,7 @@ import updates         # the daily update check and the Updates page
 from mediaserver import http_json
 from pagekit import esc
 
-VERSION = "1.6.1"      # the release this is; the release workflow refuses a tag that doesn't match it
+VERSION = "1.7.0"      # the release this is; the release workflow refuses a tag that doesn't match it
 
 # ---------------------------------------------------------------- settings
 
@@ -993,6 +993,10 @@ def ask(client, budget, facts, prompt=SYSTEM_PROMPT):
     return v, MODEL
 
 
+RULES_FIELDS = ("verdict", "confidence", "min_age")    # a rules decision is made again when one of these would differ
+CARD_GENRES = 4          # genres kept with a decision, for its card on the decide page
+
+
 def rules_verdict(facts):
     """JUDGE=rules: the decision from the rating and genres alone, as a decisions.json entry."""
     rating = facts["rating"]
@@ -1247,6 +1251,9 @@ def run_once():
     keyword_cache = load("tmdb_keywords.json", {})
     libraries = SERVER.libraries()
     preview = []
+    seen = set()
+    # What this run found, for the tally on the decide page (status.json)
+    found = {"looked": 0, "kids": 0, "not_kids": 0, "unjudged": 0, "to_kids": 0, "to_main": 0, "stuck": 0}
 
     for g in GROUPS:
         type_num, kind = g["type"], g["kind"]
@@ -1262,6 +1269,7 @@ def run_once():
         arr_index = {str(a[id_field]): a for a in arr_items if a.get(id_field)}
         info = {}          # rk -> {key, section, kids}
         to_move, not_in_arr, held = [], [], []
+        key_of = {}        # Radarr/Sonarr id -> key
 
         for where in ("main", "kids"):
             sk = secs[where]
@@ -1283,7 +1291,12 @@ def run_once():
                 by_rules = bool(d) and d.get("source") == "rules" and JUDGE != "rules"
                 # With age groups on, kids titles judged before that get asked again once, for their age.
                 needs_age = bool(AGE_GROUPS) and bool(d) and d.get("verdict") == "kids" and "min_age" not in d
-                if not d or d.get("hash") != h or needs_note or by_rules or needs_age:
+                # The rules are free, so a title they decided is checked against today's settings every night:
+                # a changed one (in between, the kids ratings or genres) reaches the titles already decided.
+                rules_now = (rules_verdict(facts) if JUDGE == "rules" and d and d.get("source") == "rules"
+                             and facts["rating"] not in AUTO_NO else None)
+                rules_changed = bool(rules_now) and any(rules_now.get(f) != d.get(f) for f in RULES_FIELDS)
+                if not d or d.get("hash") != h or needs_note or by_rules or needs_age or rules_changed:
                     old = d
                     if facts["rating"] in AUTO_NO:
                         d = {"verdict": "not-kids", "confidence": "high", "reason": f"Rated {facts['rating']}.",
@@ -1306,8 +1319,10 @@ def run_once():
                                 + (f" | note: {d['parent_note']}" if d.get("parent_note") else ""))
                     else:
                         d = old   # couldn't ask (limit reached or preview): keep any earlier decision for now
-                if d and t["ids"].get("tmdb"):
-                    d["tmdb"] = str(t["ids"]["tmdb"])       # for the title's link on the decide page
+                if d:      # for the decide page's cards: its link, and what a parent looks for first
+                    if t["ids"].get("tmdb"):
+                        d["tmdb"] = str(t["ids"]["tmdb"])
+                    d.update(rating=facts["rating"], genres=list(facts["genres"] or [])[:CARD_GENRES], in_kids=where == "kids")
 
                 is_kids = final_is_kids(override, d)
                 # You put it in kids but Claude had said not-kids, so it has no tip: ask for just the tip, once.
@@ -1322,6 +1337,10 @@ def run_once():
                         decisions[key] = d
                         log(f"  tip for your kids pick {facts['title']} ({facts['year']}): {v.parent_note or '(none needed)'}")
                 info[rk] = {"key": key, "section": sk, "where": where, "kids": is_kids}
+                if key not in seen:
+                    seen.add(key)
+                    found["looked"] += 1
+                    found["kids" if is_kids else "not_kids" if d or override else "unjudged"] += 1
 
                 if d and MODE == "live":
                     set_ai_label(sk, kind, t, LABEL_AI_YES if d["verdict"] == "kids" else LABEL_AI_NO)
@@ -1348,6 +1367,7 @@ def run_once():
                         if d and d.pop("held", None):    # it can't be moved now, so it no longer waits
                             decisions[key] = d
                     else:
+                        key_of[a["id"]] = key
                         in_kids = a["path"].startswith(g["kids_root"] + "/")
                         # Out of Kids only when you said so or the rating is adult: anything else in Kids that
                         # looks wrong (you may have put it there) waits for you on the page.
@@ -1375,11 +1395,18 @@ def run_once():
         if held:
             log(f"  in {g['kids']} but judged not for kids, so they stay and wait for you on the page ({len(held)}): "
                 + "; ".join(sorted(held)[:20]))
+        found["stuck"] += len(not_in_arr)
         if to_move:
-            moved = move_titles(g, to_move, arr_index, moves_log)
+            moved = set(move_titles(g, to_move, arr_index, moves_log))
             save("moves.json", moves_log[-2000:])
-            if moved and MOVES == "live":   # let the server notice now rather than at its next scan
-                time.sleep(15)
+            for title, aid, dest in to_move:
+                if title in moved:
+                    found["to_kids" if dest == "kids" else "to_main"] += 1
+                    if MOVES == "live" and key_of.get(aid) in decisions:
+                        decisions[key_of[aid]]["in_kids"] = dest == "kids"
+            if moved and MOVES == "live":
+                save("decisions.json", decisions)
+                time.sleep(15)              # let the server notice now rather than at its next scan
                 for where in ("main", "kids"):
                     SERVER.refresh(secs[where])
 
@@ -1428,7 +1455,7 @@ def run_once():
         log(f"run done: {budget.calls} titles sent to {WHO} this run; this month {budget.m['calls']} titles, "
             f"${budget.m['usd']:.4f} of ${MONTHLY_BUDGET_USD:.2f}" + (f"; stopped early: {budget.stopped}" if budget.stopped else ""))
     if not ONLY:
-        set_status(last_success=time.time(), last_run_ok=1, moves_last_run=len(moves_log) - moves_before)
+        set_status(last_success=time.time(), last_run_ok=1, moves_last_run=len(moves_log) - moves_before, found=found)
 
 
 
@@ -1452,15 +1479,38 @@ def tmdb_link(d):
     return f"https://www.themoviedb.org/{g['kind']}/{tmdb_id}" if g and tmdb_id.isdigit() else ""
 
 
-def pending_decisions():
-    """What waits for you, alphabetical: unsure calls, and titles in Kids judged not for kids (`held`: Curator
-    leaves them there until you choose), with no label from you yet (in the server or on the page)."""
+def left_out(d):
+    """You left this unsure title out of Kids with the rest (the page's one button). It counts only while the
+    title is outside Kids; the mark is on the decision itself, so it goes when the title is judged again."""
+    return bool(d.get("left_out")) and d.get("in_kids") is False
+
+
+def waiting_titles():
+    """(what waits for you, what you left out in one go), each alphabetical. Waiting: unsure calls, and titles
+    in Kids judged not for kids (`held`: Curator leaves them there until you choose), with no label from you
+    yet (in the server or on the page). Left out: unsure ones the page's one button settled."""
     decisions, overrides, answers = load("decisions.json", {}), load("overrides.json", {}), load("answers.json", {})
-    return sorted([(k, d) for k, d in decisions.items()
-                   if not k.isdigit() and (d.get("held") or d.get("confidence") == "low") and d.get("source") != "rating"
-                   # an answer counts only while its label is on: one taken off later brings a held title back
-                   and not (overrides.get(k) or {}).get("label") and (d.get("held") or k not in answers)],
-                  key=lambda kd: title_of(kd[1]).lower())
+    waits, gone = [], []
+    for k, d in decisions.items():
+        if (k.isdigit() or not (d.get("held") or d.get("confidence") == "low") or d.get("source") == "rating"
+                or (overrides.get(k) or {}).get("label")):
+            continue
+        # an answer counts only while its label is on: one taken off later brings a held title back
+        if d.get("held") or (k not in answers and not left_out(d)):
+            waits.append((k, d))
+        elif k not in answers:
+            gone.append((k, d))
+    return [sorted(rows, key=lambda kd: title_of(kd[1]).lower()) for rows in (waits, gone)]
+
+
+def pending_decisions():
+    return waiting_titles()[0]
+
+
+def rest_out(pending):
+    """Of the waiting titles, the ones a single button may settle: unsure, guessed not for kids, and seen in a
+    main library by the last run. Leaving them out moves nothing and changes nothing on the server."""
+    return [(k, d) for k, d in pending if not d.get("held") and d["verdict"] != "kids" and d.get("in_kids") is False]
 
 
 def set_force_label(key, library, label):
@@ -1525,6 +1575,10 @@ def apply_now(key, d, label, found):
     save("moves.json", moves_log[-2000:])
     if MOVES != "live":
         return "move previewed only (MOVES=preview)"
+    decisions = load("decisions.json", {})
+    if key in decisions:        # the page says where a title is now
+        decisions[key]["in_kids"] = want_kids
+        save("decisions.json", decisions)
     secs = SERVER.libraries()
     time.sleep(5)
     for lib in (g["main"], g["kids"]):
@@ -1544,7 +1598,13 @@ PAGE_CSS = """
 .find input{flex:1;min-width:0;font:inherit;padding:8px 10px;border:1px solid #cbd2d8;border-radius:4px}
 .find input,.find button{min-height:44px}
 .more{margin:16px 0 0}
-.cbadges>span+span{margin-left:14px}
+.cbadges{display:flex;flex-wrap:wrap;gap:2px 14px}
+.tally{max-width:620px;margin:0 0 24px}
+.cact button.guess{border-color:#1f262d;box-shadow:inset 0 0 0 1px #1f262d}
+.rest{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 20px;font-size:14.5px;color:#454e57}
+.rest form{margin:0}.rest button{min-height:44px}
+details.week{margin:0 0 20px}details.week summary{font-size:15px;padding:10px 0}
+details.week .intro{margin:4px 0 16px}
 """
 
 # A decided card fades out; focus moves to the next card's first button (or the count, when none is left), so a
@@ -1565,7 +1625,9 @@ document.addEventListener('submit', async e => {
   const next = card.nextElementSibling;
   card.classList.add('gone'); setTimeout(() => { card.remove();
     const n = [...document.querySelectorAll('.card')].filter(c => c.querySelector('form[action=decide]')).length, c = document.getElementById('count');
-    c.textContent = n ? n + (n == 1 ? ' title is' : ' titles are') + ' waiting for your decision' : 'Every title has been sorted.';
+    const of = c.dataset.of;
+    c.textContent = n ? n + (of ? ' of ' + of : '') + (n == 1 ? ' title is' : ' titles are') + ' waiting for your decision'
+      : of ? 'All ' + of + ' titles are sorted.' : 'Every title has been sorted.';
     const to = next && next.querySelector('button:not([disabled])');
     if (to) to.focus(); else { c.tabIndex = -1; c.focus(); }
   }, 300);
@@ -1584,14 +1646,39 @@ def title_link(d):
             if link else esc(title_of(d)))
 
 
-def label_form(key, label, text, extra=""):
+def label_form(key, label, text, extra="", cls=""):
     """A button that puts your label on a title (label None: takes yours off). `extra`: hidden fields that say
     which page to go back to."""
     if label is None:
         return (f'<form method="post" action="undo"><input type="hidden" name="key" value="{esc(key)}">{extra}'
                 f'<button>{text}</button></form>')
+    attrs = f' class="{cls}"' if cls else ""
     return (f'<form method="post" action="decide"><input type="hidden" name="key" value="{esc(key)}">'
-            f'<input type="hidden" name="label" value="{label}">{extra}<button>{text}</button></form>')
+            f'<input type="hidden" name="label" value="{label}">{extra}<button{attrs}>{text}</button></form>')
+
+
+def card_facts(d):
+    """A card's grey line: the rating and genres a run kept with the decision. One from before 1.7 has none
+    until the next run, and shows its library as it did."""
+    if "rating" not in d:
+        return esc(d["library"])
+    rating = "Not rated" if d["rating"] == "unrated" else d["rating"]
+    return esc(" \u00b7 ".join([rating] + ([", ".join(d.get("genres") or [])] if d.get("genres") else [])))
+
+
+def now_in(d):
+    """A badge with the library the title is in now. While it waits, an unsure title sits where the guess
+    says, so one guessed for kids may already be in Kids."""
+    g = next((g for g in GROUPS if g["main"] == d.get("library")), None)
+    if "in_kids" not in d or not g:
+        return ""
+    return pk.badge(f"Now in {g['kids'] if d['in_kids'] else g['main']}", pk.AMBER if d["in_kids"] else pk.GREY)
+
+
+def guess_text(d):
+    k = d["verdict"] == "kids"
+    age = f", from age {group_for(d['min_age'])}" if AGE_GROUPS and k and d.get("min_age") else ""
+    return ("for kids" + age) if k else "not for kids"
 
 
 def find_form(q=""):
@@ -1600,33 +1687,98 @@ def find_form(q=""):
             'placeholder="Find any title to label it yourself"><button>Find</button></form>')
 
 
-def decide_cards(rows, choices):
+def decide_cards(rows, choices, mark_guess=False):
+    """mark_guess: outline the button that agrees with the guess. Not for titles in Kids that Curator doubts,
+    where it would push towards taking them out."""
     cs = []
     for key, d in rows:
         k = d["verdict"] == "kids"
         tip = d.get("parent_note") if k else ""
+        guess = LABEL_FORCE_YES if k else LABEL_FORCE_NO
         cs.append(pk.card(
-            title_link(d), esc(d["library"]),
+            title_link(d), card_facts(d),
             body=f'<div>{esc(d.get("reason") or "")}</div>'
                  + (f'<div class="tip"><b>Parent tip:</b> {esc(tip)}</div>' if tip else ""),
-            badges=pk.badge(f'{GUESS}: {"for kids" if k else "not for kids"}', pk.GREEN if k else pk.GREY),
-            action="".join(label_form(key, lab, txt) for lab, txt in choices)))
+            badges=pk.badge(f"{GUESS}: {guess_text(d)}", pk.GREEN if k else pk.GREY) + now_in(d),
+            action="".join(label_form(key, lab, txt, cls="guess" if mark_guess and lab == guess else "")
+                           for lab, txt in choices)))
     return pk.cards(cs)
 
 
+BULK_FROM = 5            # unsure titles guessed not for kids before the page offers to leave them all out
+WEEK_SHOWN = 50          # of the week's own decisions, the newest listed on the page
+
+
+def tally(found):
+    """What the last full run found (status.json), in a sentence or two: the case that Curator asks for little."""
+    if not found or not found.get("looked"):
+        return ""
+    def b(n):
+        return f"<b>{n:,}</b>"
+    looked, unjudged = found["looked"], found.get("unjudged", 0)
+    out = (f'Curator\'s last run looked at {b(looked)} title{"s" if looked != 1 else ""}: {b(found["kids"])} for kids '
+           f'and {b(found["not_kids"])} not.')
+    if unjudged:
+        out += (f" {b(unjudged)} {'are' if unjudged != 1 else 'is'} not judged yet"
+                + (f": {WHO} judges titles once Curator is live (Tools, Going live)." if MODE != "live"
+                   else "; the next runs get to them."))
+    to_kids, to_main = found.get("to_kids", 0), found.get("to_main", 0)
+    if to_kids or to_main:
+        moves = " and ".join(x for x in ((f"{b(to_kids)} into Kids" if to_kids else ""), (f"{b(to_main)} out" if to_main else "")) if x)
+        out += f" It moved {moves}." if MOVES == "live" else f" With moves on, it would move {moves}."
+    if found.get("stuck"):
+        n = found["stuck"]
+        out += f" {b(n)} can't be moved: {'they aren' if n != 1 else 'it isn'}'t in Radarr or Sonarr."
+    return f'<div class="tally">{out}</div>'
+
+
+def sorted_this_week(waiting):
+    """Folded away under the cards: what Curator decided by itself in the last 7 days, newest first, so you can
+    see its calls without the log. A title opens Labelled titles, where a button overrules it."""
+    overrides = load("overrides.json", {})
+    since = dt.datetime.now(TZ) - dt.timedelta(days=7)
+    rows = sorted(((k, d) for k, d in load("decisions.json", {}).items()
+                   if not k.isdigit() and d.get("library") and d.get("source") != "rating" and d.get("confidence") == "high"
+                   and k not in waiting and not (overrides.get(k) or {}).get("label")
+                   and d.get("decided") and dt.datetime.fromisoformat(d["decided"]) >= since),
+                  key=lambda kd: kd[1]["decided"], reverse=True)
+    if not rows:
+        return ""
+    cs = []
+    for _, d in rows[:WEEK_SHOWN]:
+        k = d["verdict"] == "kids"
+        tip = d.get("parent_note") if k else ""
+        cs.append(pk.card(
+            esc(title_of(d)), card_facts(d),
+            body=(f'<div>{esc(d["reason"])}</div>' if d.get("reason") else "")
+                 + (f'<div class="tip"><b>Parent tip:</b> {esc(tip)}</div>' if tip else ""),
+            badges=pk.badge(guess_text(d).capitalize(), pk.GREEN if k else pk.GREY),
+            href="/find?" + urllib.parse.urlencode({"q": (d.get("title") or "")[:FIND_MAX]})))
+    n = f"{len(rows)}" if len(rows) <= WEEK_SHOWN else f"the newest {WEEK_SHOWN} of {len(rows)}"
+    return (f'<details class="week"><summary>What Curator sorted by itself this week ({n})</summary>'
+            '<div class="intro">Titles it was sure about, newest first. Disagree with one? Click its name to '
+            "find it, then label it yourself.</div>" + pk.cards(cs) + "</details>")
+
+
 def render_page(problem=""):
-    pending = pending_decisions()
+    pending, gone = waiting_titles()
     held = [(k, d) for k, d in pending if d.get("held")]
     unsure = [(k, d) for k, d in pending if not d.get("held")]
     answers = load("answers.json", {})
     n = len(pending)
-    count = f"{n} title{'s are' if n != 1 else ' is'} waiting for your decision" if n else "Every title has been sorted."
+    found = load("status.json", {}).get("found") or {}
+    # "7 of 1,204": only when the run judged every title it saw, so the larger number is true
+    of = f"{found['looked']:,}" if found.get("looked", 0) > n and not found.get("unjudged") else ""
+    count = (f"{n}{' of ' + of if of else ''} title{'s are' if n != 1 else ' is'} waiting for your decision" if n
+             else f"All {of} titles are sorted." if of else "Every title has been sorted.")
     who = WHO[0].upper() + WHO[1:]
     learns = "" if JUDGE == "rules" else f" and {WHO} learns from it"
+    wasnt, isnt = ("weren't", "aren't") if JUDGE == "rules" else ("wasn't", "isn't")       # "the rules" are several
     h = [menu("/")]
     if problem:
         h.append(pk.banner(esc(problem), "error"))
     h.append(find_form())
+    h.append(tally(found))
     if n and MOVES != "live":
         h.append(pk.banner("Preview: nothing moves yet. Switch moves on under Tools, Going live.", "info"))
     if held:
@@ -1636,13 +1788,25 @@ def render_page(problem=""):
         h.append(decide_cards(held, ((LABEL_FORCE_YES, "Keep in Kids"), (LABEL_FORCE_NO, "Take out"))))
     if unsure:
         if held:
-            h.append(pk.section(f"{who} wasn't sure", n=len(unsure)))
+            h.append(pk.section(f"{who} {wasnt} sure", n=len(unsure)))
         moves = f" The title moves to the right {NAME} library straight away." if MOVES == "live" else ""
-        h.append('<div class="intro">' + ("" if held else f"{who} wasn't sure about these. ")
-                 + f"Choose for each one; Curator remembers your answer{learns}.{moves}</div>")
-        h.append(decide_cards(unsure, ((LABEL_FORCE_YES, "For kids"), (LABEL_FORCE_NO, "Not for kids"))))
+        h.append('<div class="intro">' + ("" if held else f"{who} {wasnt} sure about these. ")
+                 + f"Choose for each one; Curator remembers your answer{learns}.{moves} The outlined button is "
+                 + ("where a title stays until you choose." if JUDGE == "rules" else f"{WHO}'s guess.") + "</div>")
+        rest = rest_out(unsure)
+        if len(rest) >= BULK_FROM:
+            what = f"all {len(rest)}" if len(rest) == len(unsure) else f"the {len(rest)} guessed not for kids"
+            h.append(f'<div class="rest"><form method="post" action="leave-out"><input type="hidden" name="n" '
+                     f'value="{len(rest)}"><button>Leave {what} out of Kids</button></form>'
+                     "<span>One answer for the lot. Nothing moves; you confirm first.</span></div>")
+        h.append(decide_cards(unsure, ((LABEL_FORCE_YES, "For kids"), (LABEL_FORCE_NO, "Not for kids")), mark_guess=True))
     if not n:
-        h.append(pk.empty(f"Nothing to decide. When {WHO} isn't sure about a title, it waits here for you."))
+        h.append(pk.empty(f"Nothing to decide. When {WHO} {isnt} sure about a title, it waits here for you."))
+    if gone:
+        h.append(f'<div class="rest"><span>You left {len(gone)} title{"s" if len(gone) != 1 else ""} out of Kids in one go. To put '
+                 'one in Kids, find it by name above.</span><form method="post" action="leave-out">'
+                 '<input type="hidden" name="again" value="1"><button>Ask me about them again</button></form></div>')
+    h.append(sorted_this_week({k for k, _ in pending}))
     recent = sorted(answers.items(), key=lambda kv: kv[1]["when"], reverse=True)[:15]
     if recent:
         h.append(pk.section("Your recent decisions", n=len(recent)))
@@ -1650,8 +1814,27 @@ def render_page(problem=""):
             esc(a["title"].rsplit(" (", 1)[0] if a["title"].endswith(")") and a["title"][-5:-1].isdigit() else a["title"]),
             "Marked " + ("for kids" if a["label"] == LABEL_FORCE_YES else "not for kids"),
             action=label_form(key, None, "Undo")) for key, a in recent))
-    return pk.page("Titles to decide", "".join(h), sub=f'<span id="count" aria-live="polite">{count}</span>',
+    total = f' data-of="{of}"' if of else ""      # the page's script keeps the count right as cards go
+    return pk.page("Titles to decide", "".join(h), sub=f'<span id="count" aria-live="polite"{total}>{count}</span>',
                    css=PAGE_CSS + firstrun.BRAND_CSS, js=PAGE_JS, width=720)
+
+
+def render_leave_out(rest):
+    """Asked before the one button for a long list does anything: what it means, and a button that says yes."""
+    n = len(rest)
+    what = ("the rules couldn't settle" if JUDGE == "rules" else f"{WHO} guessed are not for kids, without being sure,")
+    body = (pk.banner("Nothing has changed yet.", "ok")
+            + f"<p><b>{n}</b> titles {what} are waiting for your answer. They are in your main "
+              f"libraries now, so leaving them out moves nothing and changes nothing in {esc(NAME)}: Curator only "
+              "stops asking about them.</p>"
+              "<p>If one is judged again later, because its details changed, it comes back to the page. To put one "
+              "in Kids after all, find it by name on the page; <b>Ask me about them again</b> brings them all "
+              "back.</p>"
+            + '<div class="bar"><form method="post" action="leave-out">'
+              f'<input type="hidden" name="n" value="{n}"><input type="hidden" name="sure" value="1">'
+              f'<button class="primary">Yes, leave {n} out of Kids</button></form><a href="/">Cancel</a></div>')
+    return pk.page("Titles to decide", menu("/") + body, sub="Leave the rest out of Kids",
+                   css=PAGE_CSS + firstrun.BRAND_CSS, width=720)
 
 
 # ---- the Labelled titles page (/find): the titles you labelled, and a search for any title Curator has judged
@@ -2218,6 +2401,8 @@ class DecideHandler(pk.PageHandler):
         key, label = form.get("key", ""), form.get("label")
         if path == "/age":
             return self.post_age(key, form.get("group", ""))
+        if path == "/leave-out":
+            return self.post_leave_out(form)
         d = load("decisions.json", {}).get(key)
         if path not in ("/decide", "/undo") or not d or (path == "/decide" and label not in (LABEL_FORCE_YES, LABEL_FORCE_NO)):
             return self.reply(400, "bad request")
@@ -2254,6 +2439,39 @@ class DecideHandler(pk.PageHandler):
         if "js=1" in self.path:
             return self.reply(status, text)
         self.reply(status, render(text), pk.HTML)
+
+    def post_leave_out(self, form):
+        """The decide page's one button for a long list, and the button that takes it back. The count the
+        button showed comes along: when the list has changed since, nothing is done and the page says so."""
+        again = bool(form.get("again"))
+        n = form.get("n", "")
+        if not again and not re.fullmatch(r"[1-9][0-9]{0,5}", n):
+            return self.reply(400, "bad request")
+        if not again and not form.get("sure"):
+            rest = rest_out(pending_decisions())
+            if len(rest) != int(n):
+                return self.reply(409, render_page("The list has changed since you opened this page. Look at it "
+                                                   "again before leaving the rest out."), pk.HTML)
+            return self.reply(200, render_leave_out(rest), pk.HTML)
+        if not _run_lock.acquire(timeout=5):   # the nightly run rewrites the same file
+            return self.refused(503, "Curator is doing its nightly run. Try again in a few minutes.")
+        try:
+            waits, gone = waiting_titles()
+            keys = [k for k, _ in (gone if again else rest_out(waits))]
+            if not again and len(keys) != int(n):
+                return self.refused(409, "The list has changed since you opened this page. Look at it again before "
+                                         "leaving the rest out.")
+            decisions = load("decisions.json", {})
+            for k in keys:
+                if again:
+                    decisions[k].pop("left_out", None)
+                else:
+                    decisions[k]["left_out"] = True
+            save("decisions.json", decisions)
+            log(f"decide page: {len(keys)} titles " + ("wait for an answer again" if again else "left out of Kids in one go"))
+        finally:
+            _run_lock.release()
+        self.reply(303, "", headers={"Location": "/"})
 
     def post_age(self, key, group):
         """The Age groups page's Change button. `group` is one of AGE_GROUPS, or empty for Curator's choice."""

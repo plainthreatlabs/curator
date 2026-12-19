@@ -3,6 +3,43 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.7.0
+
+The decide page shows how little it asks of you, gives each title's rating and genres, and settles a long
+list with one button. Upgrading is optional; nothing needs to be done by hand.
+
+**Added**
+- **The count.** The line under the page's title reads *7 of 508 titles are waiting for your decision*, and
+  the page says what the last run found: how many titles it looked at, how many are for kids, how many it
+  moved (or would move, in preview), how many a model has not judged yet, and how many can't be moved
+  because they aren't in Radarr or Sonarr. The numbers appear after the first nightly run on this version.
+- **Leave all out of Kids.** With five or more unsure titles guessed not for kids, one button answers them
+  together, after a confirm step. It covers only titles the last run saw in a main library, so nothing moves
+  and nothing is written to your media server; Curator stops asking about them. One comes back if it is
+  judged again or turns up in a Kids library, and **Ask me about them again** brings them all back. This is
+  for the long first list the Simple rules make.
+- **What Curator sorted by itself this week**, folded away under the list: the titles it was sure of in the
+  last 7 days with the reason for each. A title's name opens **Labelled titles** to overrule it.
+- The demo shows the Simple rules with `-e JUDGE=rules`.
+
+**Changed**
+- Each waiting title shows its rating and genres, and the library it is in now: an unsure title guessed for
+  kids may already be in a Kids library while it waits. Titles judged before this version show them after
+  the next nightly run.
+- The button that agrees with Curator's guess is outlined on unsure titles. With age groups on, a kids guess
+  says which group it would go in.
+- With the Simple rules, a change to the in-between choice, the kids ratings or the kids genres now reaches
+  the titles the rules already decided, at the next run. Before, it only applied to titles judged afterwards,
+  so the titles already waiting stayed on the page.
+- The demo runs as live with moves on preview, which is what its judged titles always showed.
+
+**Fixed**
+- With the Simple rules the page said "The rules wasn't sure"; it says "weren't" now.
+
+**Docs**
+- The README, the feature guide and the going-live guide describe the count, the long list and the week's
+  list; the roadmap item "What Curator found" keeps only its weekly email half. The pictures are retaken.
+
 ## 1.6.1
 
 The list of titles you labelled is in the menu now. Upgrading is optional; nothing needs to be done by hand.

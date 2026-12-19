@@ -101,12 +101,25 @@ itself and overwrites them.
 
 ## The decide page
 
-**What it does.** Two kinds of title wait on its page, each with Curator's guess, the reason and two buttons:
+**What it does.** It is the one place Curator asks for your time, and it shows how little: under the title,
+how many titles wait out of how many the last run looked at (*7 of 508 titles are waiting for your
+decision*), and below that how many are for kids, how many are not, and what the run moved or would move.
+
+Two kinds of title wait on the page:
 
 - **In your Kids library, Curator has doubts:** a title in a Kids library that Curator thinks isn't for kids.
   It stays where it is until you press **Keep in Kids** or **Take out**.
 - **Claude wasn't sure** (or the model, or the rules): a title Curator couldn't call, with **For kids** and
-  **Not for kids**.
+  **Not for kids**. The outlined button is the guess. An unsure title sits where the guess says while it
+  waits, so one guessed for kids may already be in a Kids library: the card says **Now in** and the library.
+
+Each card has what you need to answer: the rating, the genres, Curator's guess, the reason, and the parent
+tip if there is one. With [age groups](#age-groups) on, a kids guess also says which group it would go in.
+A title judged before version 1.7 shows its rating and genres after the next nightly run.
+
+**What Curator sorted by itself this week** unfolds at the bottom of the list: the titles it was sure of in
+the last 7 days (the newest 50), each with its call and its reason. Read it when you want to check Curator's
+work. Disagree with one? Click its name, then label it yourself.
 
 **Find any title** at the top finds any other title to label it yourself; see
 [Your own labels](#your-own-labels).
@@ -128,8 +141,24 @@ text.
 Undo takes your label off and puts the title back where Curator's own guess says, except that a title in a
 Kids library is never taken out by Undo: it waits on the page again.
 
-With `JUDGE=rules` and `RULES_MIDDLE=ask`, expect a long list the first time: every in-between title waits
-here until you choose.
+**A long list.** With `JUDGE=rules` and `RULES_MIDDLE=ask`, every in-between title waits here until you
+choose, so the first list is long. Go through it for the titles you want in Kids and press **For kids** on
+those. Then, when five or more unsure titles are left that are guessed not for kids, press **Leave all out
+of Kids** above the list and confirm:
+
+- It covers only unsure titles guessed not for kids that the last run saw in a main library. A kids guess, a
+  title in a Kids library, and the doubts at the top of the page still get an answer each.
+- Nothing moves and nothing is written to your server: those titles are already outside Kids. Curator stops
+  asking about them. They are not your labels, so they don't appear under **Labelled titles**.
+- A title comes back to the page if it is judged again, because its rating or genres changed, or if it
+  turns up in a Kids library.
+- **Ask me about them again**, below the list, brings them all back. To put just one in Kids, find it by
+  name at the top.
+
+<img src="images/decide-simple.png" width="560" alt="The decide page with the Simple rules: 10 of 508 titles are waiting, and above the eight the rules weren't sure of is the button Leave all 8 out of Kids">
+
+Changing the in-between choice, or the kids ratings and genres, also works on the titles already waiting:
+the rules go through them again at the next run.
 
 ## Your family's rules
 
