@@ -48,6 +48,16 @@ class Demo(unittest.TestCase):
         for part in ("From age 4", "From age 7", "Tiny Tractors", "your choice", "Preview: this is what Curator would label"):
             self.assertIn(part, ages)
         self.assertNotIn("Ledger of Smoke", ages)                           # a not-kids title has no age group
+        tips = get("/tips")
+        for part in ("Parent tips", "The storm at sea about an hour in", "a fox chasing the friends",
+                     "The lion roars right at the screen", "your tip", "Remove my tip", "at the top of its title's summary"):
+            self.assertIn(part, tips)
+        self.assertNotIn("Harbour Street", tips)                            # not for kids: no tip
+        self.assertIn("No tip", get("/tips?q=tiny"))                       # a gentle one, found to write a tip for
+        mail = get("/email")
+        for part in ("New in Kids this week", "Moss and Acorn (2021)", "Parent tip: Gentle woodland stories"):
+            self.assertIn(part, mail)
+        self.assertNotIn("Ledger of Smoke", mail)                           # moved out, not in
         tools = get("/tools")
         for part in ("Run now", "Going live", "2026-01-11 02:15:00 run start", "Jan 1"):     # a made-up night, not today
             self.assertIn(part, tools)

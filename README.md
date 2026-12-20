@@ -30,6 +30,7 @@ sorting each title.
 | A title someone else adds or requests | Usually lands in the main folder (the default root folder in Radarr, Sonarr and request apps) until you move it | Sorted overnight once Curator is live, and moved through Radarr/Sonarr so their records stay right |
 | The library you already have | Sorted one title at a time | Gone through in the first nights after you switch Curator to live; preview lists what it would do first |
 | An old film rated G that frightens a four-year-old, or a film with no rating at all | The rating decides, here and in the servers' own parental limits: let in, or blocked | With Claude or a model of your own, judged on what happens in it; the ones it isn't sure of wait for you on a small page |
+| Knowing what's in a title before you press play | Nothing: a folder only says yes or no | With Claude or a model, a short [parent tip](docs/features.md#parent-tips) for each kids title with a scary or sad moment, such as *"A bright animated pirate adventure with songs and slapstick sword fights. A loud, dark storm at sea comes about an hour in, so a little one may want you close for that part."* All of them are on one page to read before movie night, where you can change one or drop it, and they can go at the top of each title's summary |
 | Rules of your own (nothing with a pet dying, anime only when it is made for children) | In your head, one title at a time; whoever else adds a title has to know them | Written once on the [Your rules](#your-rules) page in plain sentences. Every new title is judged by them, you can try them on one title, and the page lists what they caught that the rating missed |
 | Children of different ages | Tags added by hand for the youngest, which gets harder as the library grows | [Age groups](#age-groups): each child's account gets its own list from the one Kids library, labelled by Curator (Plex needs Plex Pass; with the Simple rules the age comes from the rating) |
 | Plex putting kids titles back in the main library | Found when someone notices | The leak sweep takes them out again (Plex only) |
@@ -50,7 +51,8 @@ docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/plainthreatlabs/curator python de
 ```
 
 Open <http://localhost:8080> for the decide page, `/find` to find a title and label it, `/rules` for your
-rules and what they caught, `/setup` for the setup page, `/ages` for age groups, `/settings` and `/email`.
+rules and what they caught, `/tips` for the parent tips, `/setup` for the setup page, `/ages` for age groups,
+`/settings` and `/email`.
 The pictures in these guides come from it. The demo has no login, so it listens on this computer only.
 
 The demo shows Claude deciding. To see the free Simple rules, where more titles wait and one button settles
@@ -85,8 +87,9 @@ Every night, in this order (step 5 is Plex only):
 3. **Moves titles** between the main folder and the Kids folder by asking Radarr/Sonarr, so their records
    stay right. A title already in a Kids folder is only taken out by itself when it has an adult rating; any
    other it doubts stays there and waits for you on its page.
-4. **Writes parent tips** (optional): for a kids title with a scary or sad moment, a short note at the top
-   of its summary.
+4. **Writes parent tips** (with Claude or a model): for a kids title with a scary or sad moment, a short
+   note on what the title is like and the part to know about. They are all on the **Parent tips** page,
+   where you can change one or drop it; switched on, each one also goes at the top of the title's summary.
 5. **Builds Most Watched collections** from Tautulli's history (optional).
 6. **Checks title logos** and replaces one that names a different title.
 

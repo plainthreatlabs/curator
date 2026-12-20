@@ -3,6 +3,47 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.9.0
+
+Parent tips are on a page of their own now: read every kids title's tip before movie night, change one that's
+wrong and drop one you don't need. Upgrading is optional; nothing needs to be done by hand.
+
+**Added**
+- **Parent tips**, a new page in the menu. With Claude or a model it lists every kids title with a tip, newest
+  first, and finds any kids title by name. **Change tip** keeps your own words, **No tip for this one** drops it,
+  and **Back to Claude's tip** undoes that. Your choice stays when a title is judged again or moved, and is
+  kept in `tips.json` in the data folder.
+- The page works with tips kept out of the summaries too: the tips were written all along, and the page says
+  how to put them in the summaries. With the Simple rules it says what tips need.
+- The weekly email lists **New in Kids this week**: the titles moved into a Kids library that week (the newest
+  10), each with its tip.
+- The setup and Settings pages show an example tip beside **Write parent tips into the summaries**.
+
+**Changed**
+- The decide page, its list of what Curator sorted this week, the weekly email and the summaries all show the
+  same tip: yours if you changed it, else the one written for your own kids pick, else the judge's.
+- A tip is always one line of plain text, at most 400 characters. With the Simple rules no tip is
+  written, not even one saved on the page while a model was deciding. A tip with a blank line in it would have
+  left its second half in the title's own summary.
+
+**Fixed**
+- The guide said a tip deleted from a summary on the server stays gone. While tips are in the summaries, the
+  next run writes it back; **No tip for this one** is the way to drop one now.
+
+**Security**
+- The page's buttons need the page login, refuse a form sent from another site and never act on a GET, like
+  the other pages. A tip you type is cleaned to one line, shown escaped, and written only into that title's
+  summary (and a show's episodes).
+
+**Tests**
+- Unit tests for the page (login, another site, a bad request, an overlong tip, save, none, back), which tip a
+  title gets, a nightly run writing your tip once and taking it off again, preview writing none, and the
+  email's list. The demo has the page and the email list, with made-up titles.
+
+**Docs**
+- The README's comparison with a hand-sorted Kids folder has a row for parent tips; the feature guide and the
+  setup page guide describe the page.
+
 ## 1.8.0
 
 Your family's rules are written on a page now, tried on one title, and applied to the titles already judged

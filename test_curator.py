@@ -2005,6 +2005,203 @@ class Tools(unittest.TestCase):
         self.assertEqual(self.restarts, [])
 
 
+class SummaryServer(LabelServer):
+    """A server that keeps the summaries Curator writes, so a test can read them back."""
+
+    def __init__(self, titles):
+        super().__init__(titles)
+        self.summaries = []
+
+    def set_summary(self, lib, kind, item_id, text, lock):
+        self.summaries.append((item_id, text))
+        for t in (t for ts in self.lib.values() for t in ts if t["id"] == item_id):
+            t["summary"] = text
+
+
+class ParentTips(unittest.TestCase):
+    """Parent tips: one clean line, yours wins over the judge's, the Parent tips page and the weekly email."""
+    FILES = YourLabels.FILES + ("tips.json",)
+    PORT = 18098
+    AUTH = {"Authorization": "Basic " + base64.b64encode(b"curator:pw").decode()}
+    KIDS = {"verdict": "kids", "confidence": "high", "reason": "r", "source": "claude", "year": 2014,
+            "library": "Movies", "rating": "G", "genres": ["Animation"], "in_kids": True}
+
+    def setUp(self):
+        for name in self.FILES:
+            if os.path.exists(os.path.join(os.environ["DATA_DIR"], name)):
+                os.remove(os.path.join(os.environ["DATA_DIR"], name))
+
+    def tearDown(self):
+        self.setUp()
+        importlib.reload(curator)
+
+    def test_a_tip_is_one_clean_line(self):
+        c = curator
+        self.assertEqual(c.clean_tip("Parent tip: parent tip:  A storm.\n\nThen the end.\x00\t "), "A storm. Then the end.")
+        self.assertEqual(c.clean_tip(None), "")
+        self.assertEqual(c.clean_tip("a\u200db\u2028c"), "a\u200db c")        # a joiner stays; a line break goes
+        long = c.clean_tip("word " * 200)
+        self.assertLessEqual(len(long), c.TIP_MAX)
+        self.assertTrue(long.endswith("word\u2026"))
+        tip = c.clean_tip("a\n\nb")
+        self.assertEqual(c.split_summary(c.NOTE_PREFIX + tip + "\n\nThe story."), ("a b", "The story."))
+
+    def test_which_tip_a_title_gets(self):
+        c = curator
+        d = {**self.KIDS, "parent_note": "The judge's tip.", "override_note": "For your pick."}
+        self.assertEqual(c.tip_in_force("k", d, None, {}), ("The judge's tip.", False))
+        self.assertEqual(c.tip_in_force("k", d, c.LABEL_FORCE_NO, {}), ("", False))              # you said not for kids
+        self.assertEqual(c.tip_in_force("k", {**d, "verdict": "not-kids"}, None, {}), ("", False))
+        self.assertEqual(c.tip_in_force("k", {**d, "verdict": "not-kids"}, c.LABEL_FORCE_YES, {}), ("For your pick.", False))
+        self.assertEqual(c.tip_in_force("k", d, None, {"k": {"tip": "Mine."}}), ("Mine.", True))
+        self.assertEqual(c.tip_in_force("k", d, None, {"k": {"tip": ""}}), ("", True))           # you chose none
+        self.assertEqual(c.tip_in_force("k", None, c.LABEL_FORCE_YES, {"k": {"tip": "Mine."}}), ("", False))
+
+    MODEL = {**YourLabels.LIVE, "JUDGE": "llm", "LLM_URL": "http://llm.invalid/v1", "LLM_MODEL": "m", "PARENT_NOTES": "1"}
+
+    @staticmethod
+    def judged(c, t, note=""):
+        """A decision the model already made for t, so a run asks it nothing."""
+        facts = c.facts_for(t, "movie", {})
+        h = c.hashlib.sha256(json.dumps(facts, sort_keys=True).encode()).hexdigest()[:16]
+        return {"verdict": "kids", "confidence": "high", "reason": "r", "parent_note": note, "source": "llm", "hash": h,
+                "title": t["title"], "year": t["year"], "library": "Movies", "decided": "2026-01-01T00:00:00+00:00"}
+
+    def test_a_nightly_run_writes_your_tip_once_and_takes_it_off_again(self):
+        c = reloaded(**self.MODEL)
+        c.ask = lambda *a, **k: self.fail("the model is asked nothing")
+        balloon, ledger = a_title("1", "Balloon Day"), a_title("2", "Ledger of Smoke", "R", ("Crime",))
+        balloon["summary"], ledger["summary"] = "A town's balloon festival.", "Fraud."
+        c.SERVER = SummaryServer({"Kids Movies": [balloon], "Movies": [ledger]})
+        c.SERVER.refresh = lambda *a: None
+        c.arr = lambda *a, **k: []                                            # Radarr knows none of them: no moves
+        c.save("decisions.json", {"key-Balloon Day": self.judged(c, balloon)})
+        c.save("tips.json", {"key-Balloon Day": {"tip": "Loud fireworks at the end."},
+                             "key-Ledger of Smoke": {"tip": "Never written: not for kids."}})
+        c.run_once()
+        self.assertEqual(balloon["summary"], "Parent tip: Loud fireworks at the end.\n\nA town's balloon festival.")
+        self.assertEqual(ledger["summary"], "Fraud.")
+        c.SERVER.summaries.clear()
+        c.run_once()                                                           # the same again: nothing to write
+        self.assertEqual(c.SERVER.summaries, [])
+        self.assertEqual(c.save_tip("key-Balloon Day", "none", ""), "reset")    # the model wrote none: nothing of yours
+        c.run_once()
+        self.assertEqual(balloon["summary"], "A town's balloon festival.")
+        c.save("tips.json", {"key-Balloon Day": {"tip": "Loud fireworks at the end."}})
+        server = c.SERVER
+        c = reloaded(**{**self.MODEL, "JUDGE": "rules"})                       # the Simple rules write no tip at all
+        c.SERVER, c.arr = server, lambda *a, **k: []
+        c.SERVER.refresh = lambda *a: None
+        c.run_once()
+        self.assertEqual(balloon["summary"], "A town's balloon festival.")
+
+    def test_preview_writes_no_tip(self):
+        c = reloaded(**{**self.MODEL, "MODE": "preview"})
+        balloon = a_title("1", "Balloon Day")
+        c.SERVER = SummaryServer({"Kids Movies": [balloon]})
+        c.arr = lambda *a, **k: []
+        c.save("tips.json", {"key-Balloon Day": {"tip": "Loud fireworks at the end."}})
+        c.run_once()
+        self.assertEqual(c.SERVER.summaries, [])
+
+    def page_titles(self, c):
+        c.save("decisions.json", {
+            "storm": {**self.KIDS, "title": "Kettle <b>Cove</b>", "parent_note": "The <i>storm</i> is loud.",
+                      "confidence": "low", "decided": "2026-01-02T00:00:00+00:00"},
+            "gentle": {**self.KIDS, "title": "Gentle Fields", "parent_note": "", "decided": "2026-01-03T00:00:00+00:00"},
+            "adult": {**self.KIDS, "title": "Ledger Hall", "verdict": "not-kids", "parent_note": "never shown"},
+            "yours-not": {**self.KIDS, "title": "Thistle Hollow", "parent_note": "A wolf.", "decided": "2026-01-04T00:00:00+00:00"}})
+        c.save("overrides.json", {"yours-not": {"label": c.LABEL_FORCE_NO, "rk": "1"}})
+
+    def test_the_page_lists_the_tips_and_keeps_your_changes(self):
+        c = reloaded(PAGE_PASSWORD="pw", PAGE_USER="curator", JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k")
+        self.page_titles(c)
+        server = pk.start_server(self.PORT, c.DecideHandler)
+        try:
+            def post(body, **headers):
+                return ask(self.PORT, "POST", "/tips", body, **{**self.AUTH, **headers})
+            self.assertEqual(ask(self.PORT, "GET", "/tips")[0], 401)                               # the page login
+            status, _, page = ask(self.PORT, "GET", "/tips", **self.AUTH)
+            self.assertEqual(status, 200)
+            self.assertIn("The &lt;i&gt;storm&lt;/i&gt; is loud.", page)                           # escaped
+            self.assertIn("Kettle &lt;b&gt;Cove&lt;/b&gt;", page)
+            for gone in ("Gentle Fields", "Ledger Hall", "never shown", "Thistle Hollow", "<i>storm"):
+                self.assertNotIn(gone, page)                    # no tip; not for kids; you said not for kids
+            self.assertIn("These tips are on this page only", page)                                 # tips are off
+            self.assertIn('href="/tips" aria-current="page"', page)
+            self.assertIn("Write a tip", ask(self.PORT, "GET", "/tips?q=gentle", **self.AUTH)[2])  # any kids title
+            self.assertEqual(ask(self.PORT, "POST", "/tips", "key=storm&do=none")[0], 401)          # no login
+            self.assertEqual(post("key=storm&do=none", Origin="http://other.example")[0], 403)      # another site
+            for bad in ("key=storm&do=delete", "key=adult&do=none", "key=yours-not&do=none", "key=gone&do=none", "do=none"):
+                self.assertEqual(post(bad)[0], 400, bad)
+            status, _, body = post("key=storm&do=save&tip=" + "x" * (c.TIP_MAX + 1))
+            self.assertEqual(status, 400)
+            self.assertIn("longer than 400 characters", body)
+            self.assertFalse(os.path.exists(os.path.join(os.environ["DATA_DIR"], "tips.json")))   # nothing saved
+            tip = urllib.parse.quote("Parent tip: The storm comes <late>.\n\nSit close.")
+            status, headers, _ = post(f"key=storm&do=save&q=storm&tip={tip}")
+            self.assertEqual((status, headers["Location"]), (303, "/tips?q=storm&did=saved"))
+            self.assertEqual(c.load("tips.json", {})["storm"]["tip"], "The storm comes <late>. Sit close.")
+            page = ask(self.PORT, "GET", "/tips?did=saved", **self.AUTH)[2]
+            self.assertIn("your tip", page)
+            self.assertIn("Your tip is kept from now on", page)
+            self.assertIn("The storm comes &lt;late&gt;. Sit close.", page)
+            self.assertIn("Back to Claude", page)
+            self.assertIn("The storm comes &lt;late&gt;. Sit close.", ask(self.PORT, "GET", "/", **self.AUTH)[2])  # the decide page too
+            self.assertEqual(post("key=storm&do=none")[0], 303)
+            self.assertEqual(c.load("tips.json", {})["storm"]["tip"], "")
+            self.assertIn("no tip, your choice", ask(self.PORT, "GET", "/tips", **self.AUTH)[2])
+            self.assertEqual(post("key=storm&do=save&tip=" + urllib.parse.quote("The <i>storm</i> is loud."))[0], 303)
+            self.assertEqual(c.load("tips.json", {}), {})                           # the judge's own words: not kept
+            self.assertEqual(post("key=storm&do=save&tip=Mine")[0], 303)
+            self.assertEqual(post("key=storm&do=reset")[0], 303)
+            self.assertEqual(c.load("tips.json", {}), {})
+            self.assertEqual(ask(self.PORT, "GET", "/tips?key=storm&do=none", **self.AUTH)[0], 200)   # a GET changes nothing
+            self.assertEqual(c.load("tips.json", {}), {})
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_with_the_simple_rules_the_page_says_what_tips_need(self):
+        c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", JUDGE="rules")
+        self.page_titles(c)
+        page = c.render_tips()
+        self.assertIn("write no tips", page)
+        self.assertNotIn("Storm &lt;b&gt;", page)
+        a = Asked()
+        a.path = "/tips"
+        c.DecideHandler.post_tips(a, {"key": "storm", "do": "none"})
+        self.assertEqual(a.sent[0], 400)
+
+    def test_the_page_before_any_title_is_judged(self):
+        c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k")                 # a model, in preview
+        self.assertIn("No tips yet. Claude writes them as it judges titles, which starts once Curator is live",
+                      c.render_tips())
+        c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", PARENT_NOTES="1")
+        self.assertIn("Each tip is at the top of its title's summary in Jellyfin", c.render_tips())
+
+    def test_the_weekly_email_lists_the_titles_new_in_kids(self):
+        c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", PAGE_URL="http://curator.example.com:8080/")
+        self.page_titles(c)
+        decisions = c.load("decisions.json", {})
+        moves = [{"to": "Kids Movies", "title": "Kettle <b>Cove</b> (2014)"}, {"to": "Kids Movies", "title": "Gentle Fields (2014)"},
+                 {"to": "Kids Movies", "title": "Thistle Hollow (2014)"}, {"to": "Movies", "title": "Ledger Hall (2014)"},
+                 {"to": "Kids Movies", "title": "Kettle <b>Cove</b> (2014)"}, {"to": "Kids Movies", "title": "Not Judged (2014)"}]
+        new = c.new_in_kids(moves, decisions)          # newest first, once each; Thistle Hollow you took out again
+        self.assertEqual(new, [("Not Judged (2014)", None), ("Kettle <b>Cove</b> (2014)", "The <i>storm</i> is loud."),
+                               ("Gentle Fields (2014)", "")])
+        _, text, html = c.render_report([], moves, 3, {"calls": 0, "usd": 0}, 0, new_kids=new)
+        self.assertIn("New in Kids this week:\n- Not Judged (2014)\n- Kettle <b>Cove</b> (2014): The <i>storm</i> is loud.\n"
+                      "- Gentle Fields (2014): nothing to flag.", text)
+        self.assertIn("Parent tip: The &lt;i&gt;storm&lt;/i&gt; is loud.", html)
+        self.assertNotIn("<i>storm", html)
+        many = [(f"T{i}", "") for i in range(13)]
+        _, text, html = c.render_report([], [], 3, {"calls": 0, "usd": 0}, 0, new_kids=many)
+        self.assertIn("And 3 more", text)
+        self.assertIn('<a href="http://curator.example.com:8080/tips">Parent tips page</a>', html)
+        self.assertNotIn("New in Kids", c.render_report([], [], 3, {"calls": 0, "usd": 0}, 0)[1])
+
+
 class Look(unittest.TestCase):
     """The page shell: the menu and the figures that open a page move into its top panel."""
 

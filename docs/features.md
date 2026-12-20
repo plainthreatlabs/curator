@@ -220,21 +220,49 @@ the box undoes that. If a rules file is there but can't be read, Curator stops a
 
 ## Parent tips
 
-**What it does.** For a kids title with a scary or sad moment, Curator puts one short line at the top of
-the title's summary on the server, starting with `Parent tip:`. For a show, the tip is also put on each
-episode, because some players only show episode descriptions. The tip also appears on the decide page.
+**What it does.** A Kids folder says only yes or no. A parent tip says what to expect: for a kids title with
+a scary or sad moment, Claude or your model writes one or two short sentences on what the title is like and
+the part to know about, for example:
 
-**Needs.** Claude or a model of your own (not `JUDGE=rules`), and `MODE` on live.
+> A bright animated pirate adventure with songs and slapstick sword fights. A loud, dark storm at sea comes about an hour in, so a little one may want you close for that part.
 
-**Turn it on.** Tick **Write parent tips into the summaries** on the **Options** step of the Settings page,
-or set `PARENT_NOTES=1`.
+Gentle titles get no tip. A tip comes in the same answer as the title's decision, so it adds almost
+nothing to the cost.
+
+**The Parent tips page.** **Parent tips** in the menu lists every kids title with a tip, newest first, to
+read before movie night. On each one:
+
+- **Change tip** opens a box with the tip in it. Write your own (up to 400 characters; line breaks are joined
+  into one line) and press **Save tip**.
+- **No tip for this one** drops it, for a title your children already know well.
+- **Back to Claude's tip** (or the model's) undoes your change. On a title it wrote no tip for, the button
+  is **Remove my tip**.
+
+Your tip, or your choice of none, stays when the title is judged again or moved. The box at the top finds any
+kids title, with or without a tip, so you can write one for a title that had none. The decide page and the
+weekly email show the same tip.
+
+<img src="images/tips.png" width="520" alt="The Parent tips page: kids titles with their tips, one of them written by the family, each with Change tip and No tip for this one">
+
+**In the summaries (optional).** Ticked, Curator also puts the tip at the top of the title's summary on
+the server, starting with `Parent tip:`, where the family sees it in the player. For a show, the tip is also
+put on each episode, because some players only show episode descriptions.
+
+**Needs.** Claude or a model of your own (not `JUDGE=rules`, which goes by the rating and can't say what
+happens in a title), and `MODE` on live: in preview nothing is sent to the model, so no tip is written yet.
+
+**Turn on the summaries.** Tick **Write parent tips into the summaries** on the **Options** step of the
+Settings page, or set `PARENT_NOTES=1`. The Parent tips page works either way.
 
 **Check it worked.** After the next run the log has lines like `parent tip set: Title`. Open that title on
-your server and read its summary.
+your server and read its summary. A change on the Parent tips page goes into the summary at the next nightly
+run.
 
-**Turn it off.** Untick the box (or `PARENT_NOTES=0`). Curator stops writing and changing tips. Tips already
-written stay in the summaries; to remove one, edit the summary on the server and delete its first line.
-While tips are on, Curator takes its tip off by itself when a title leaves the kids library.
+**Turn it off.** Untick the box (or `PARENT_NOTES=0`). Curator stops writing and changing tips in the
+summaries. Tips already written stay there; to remove one, edit the summary on the server and delete its
+first line. While the summaries are on, don't delete a tip on the server: the next run writes it back. Use
+**No tip for this one** on the Parent tips page instead. Curator takes its tip off by itself when a title
+leaves the kids library.
 
 Good to know: Curator locks the summary of a title it wrote a tip on, so a metadata refresh keeps the tip.
 
@@ -324,7 +352,9 @@ run it now, use `--sweep`.
 ## The weekly email
 
 **What it does.** One short email a week: how many titles wait for your decision (with a link to the decide
-page), how many were judged and moved, what was fixed, and the month's Claude spend.
+page), how many were judged and moved, what was fixed, and the month's Claude spend. With Claude or a model,
+**New in Kids this week** lists the titles moved into a Kids library that week (the newest 10), each with
+its [parent tip](#parent-tips).
 
 **Needs.** An email account that can send through SMTP, and `MODE` on live. No weekly email is sent in
 preview.

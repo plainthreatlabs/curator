@@ -827,6 +827,8 @@ class Steps(unittest.TestCase):
             for key in keys:
                 self.assertIn(fr.guide(key).split('"')[3], page, key)
         self.assertIn(fr.guide("judge", "Compare the three"), fr.render(self.w, "claude"))
+        self.assertIn(f"such as: <i>{fr.TIP_EXAMPLE}</i> You can read and change them all on Curator's Parent tips page",
+                      options)              # the tick box shows what a tip is and where to read them
         self.assertIn(fr.guide("live", "What to do next"), fr.render(self.w, "review"))
         self.assertNotIn(".env", advanced)       # the email hint used to send everyone to a file some installs lack
         for key in fr.GUIDES:

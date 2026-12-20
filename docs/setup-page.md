@@ -101,7 +101,9 @@ Without one, the page asks for a code from Curator's log instead, a new one each
 browser you save the setup in stays signed in through the restart that follows; another browser is asked for
 the code, which is on a line that starts with `page code:`, not the setup code. The other boxes are optional:
 
-- **Write parent tips into the summaries** (not shown with Simple, which writes no tips): see [Parent tips](features.md#parent-tips).
+- **Write parent tips into the summaries** (not shown with Simple, which writes no tips): the tips are on
+  the **Parent tips** page either way; ticked, each one also goes at the top of its title's summary. See
+  [Parent tips](features.md#parent-tips).
 - **TMDb API key** (not shown with Simple): adds keywords to what Claude or your model is told about a title.
 - **Tautulli address and API key** (Plex only): for the
   [Most Watched collections](features.md#most-watched-collections).

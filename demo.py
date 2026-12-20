@@ -13,6 +13,7 @@ folder that is gone when the demo stops.
     /ages     the Age groups page: one kids library split for a 4-year-old and a 7-year-old
     /find     the Labelled titles page: the titles labelled by hand; search for any title to label it
     /rules    the Your rules page: the family's rules in a text box, a try on one title, what the rules caught
+    /tips     the Parent tips page: every kids title's tip, one of them changed by the family
 
 The demo shows Claude deciding. With JUDGE=rules in the environment (docker run -e JUDGE=rules ...) it shows
 the free Simple rules instead: more titles wait on the decide page, and one button there settles them.
@@ -131,7 +132,9 @@ def titles():
             ("Northern Line", 2015, "TV Shows", "TV-PG", ["Drama"], "not-kids",
              "A TV-PG drama about commuters, made for adults.", ""),
             ("Moss and Acorn", 2021, "TV Shows", "TV-Y7", ["Animation", "Family"], "kids",
-             "Two woodland friends solve small problems; mild peril, always resolved.", ""),
+             "Two woodland friends solve small problems; mild peril, always resolved.",
+             "Gentle woodland stories with a happy end each time. One episode has a fox chasing the friends through "
+             "the woods at night, so a nervous child may want you nearby for it."),
             ("The Quiet Orchard", 2019, "Movies", "PG", ["Drama"], "not-kids",
              "A quiet PG drama about grief, aimed at adults.", ""),
             ("Balloon Day", 2024, "Movies", "G", ["Animation", "Family"], "kids",
@@ -172,6 +175,10 @@ write("ages.json", {k: {"label": f"age-{a}", "own": own, "rk": k, "title": t, "l
 write("overrides.json", {"demo-sure-0": {"label": "kids", "rk": "demo-sure-0"},
                          "demo-sure-1": {"label": "not-kids", "rk": "demo-sure-1"},
                          "demo-sure-7": {"label": "kids", "rk": "demo-sure-7"}})
+# The Parent tips page: the family wrote a tip of their own for a title the judge thought needed none.
+write("tips.json", {"demo-sure-10": {"tip": "The lion roars right at the screen in the second half and made our "
+                                            "youngest jump. Worth a word before it starts.",
+                                     "title": "Mabel's Travelling Zoo (1961)", "when": "2026-01-10T19:45:00+00:00"}})
 write("answers.json", {
     "demo-sure-0": {"label": "kids", "title": "Pip and the Paper Boat (2020)", "when": "2026-01-10T19:42:00+00:00"},
     "demo-sure-1": {"label": "not-kids", "title": "Harbour Street (2018)", "when": "2026-01-10T19:41:00+00:00"}})
@@ -290,8 +297,11 @@ def setup_wizard():
 
 def email():
     recent = [d for d in DECISIONS.values() if d["confidence"] == "high"]
-    moves = [{"to": "Kids Movies"}, {"to": "Kids TV"}, {"to": "Kids Movies"}, {"to": "Movies"}]
-    html = curator.render_report(recent, moves, 214, {"calls": 37, "usd": 0.06}, len(curator.pending_decisions()))[2]
+    moves = [{"to": "Kids Movies", "title": "Pip and the Paper Boat (2020)"}, {"to": "Kids TV", "title": "Moss and Acorn (2021)"},
+             {"to": "Kids Movies", "title": "The Great Marble Race (2023)"}, {"to": "Movies", "title": "Ledger of Smoke (2017)"}]
+    new_kids = curator.new_in_kids(moves, DECISIONS) if not RULES else ()
+    html = curator.render_report(recent, moves, 214, {"calls": 37, "usd": 0.06}, len(curator.pending_decisions()),
+                                 new_kids=new_kids)[2]
     # a made-up day in place of today, so a picture of this page changes only when the page does
     return re.sub(r"the week to \w+ \d+ \w+", "the week to Sunday 11 January", html, count=1)
 
@@ -321,7 +331,7 @@ def main():
     pk.start_server(PORT, Demo)
     print(f"Curator demo on port {PORT}: made-up titles, nothing is contacted, nothing is kept.\n"
           "  /  the decide page   /setup  the setup page   /settings  Settings   /email  the weekly email   "
-          "/tools  the Tools page   /ages  Age groups   /find  Labelled titles   /rules  Your rules   "
+          "/tools  the Tools page   /ages  Age groups   /find  Labelled titles   /rules  Your rules   /tips  Parent tips   "
           "/code  the setup-code page   /updates  the Updates page", flush=True)
     try:
         while True:

@@ -38,6 +38,7 @@ import shutil
 import sys
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -55,7 +56,7 @@ import updates         # the daily update check and the Updates page
 from mediaserver import http_json
 from pagekit import esc
 
-VERSION = "1.8.0"      # the release this is; the release workflow refuses a tag that doesn't match it
+VERSION = "1.9.0"      # the release this is; the release workflow refuses a tag that doesn't match it
 
 # ---------------------------------------------------------------- settings
 
@@ -364,6 +365,7 @@ SYSTEM_PROMPT = build_prompt(POLICY)      # with the rules in use at the start; 
 
 NOTE_PREFIX = "Parent tip: "   # marks the note Curator adds to the top of a Plex summary
 MAX_EXAMPLES = 60              # per side, from your labels, added to the instructions
+TIP_MAX = 400                  # characters in a tip, yours or the judge's
 
 
 def system_prompt(decisions, overrides, base=None):
@@ -771,6 +773,31 @@ def _set_note(lib, kind, item_id, summary, note):
     else:      # restore the original and let the server manage the field again
         SERVER.set_summary(lib, kind, item_id, original, False)
     return True
+
+
+def clean_tip(text):
+    """A tip as one line of plain text. A summary is read back as our tip up to its first blank line, so a tip
+    with one would leave the rest in the title's own summary for good."""
+    # control characters and line breaks become spaces; other marks (the joiners some scripts and emoji need) stay
+    text = " ".join("".join(" " if unicodedata.category(ch) in ("Cc", "Zl", "Zp") else ch
+                            for ch in str(text or "")).split())
+    while text.lower().startswith(NOTE_PREFIX.strip().lower()):      # typed in by hand, or doubled
+        text = text[len(NOTE_PREFIX.strip()):].lstrip()
+    if len(text) > TIP_MAX:
+        text = text[:TIP_MAX - 1].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
+    return text
+
+
+def tip_in_force(key, d, label, tips):
+    """(the tip that goes on a kids title, whether it is yours). Yours from the Parent tips page wins, an
+    empty one meaning no tip; then the tip written for your own kids pick; then the judge's. `label` is your
+    kids / not-kids label, if any; `tips` is tips.json."""
+    if not d or not final_is_kids(label, d):
+        return "", False
+    if key in tips:
+        return clean_tip(tips[key].get("tip")), True
+    forced_in = label == LABEL_FORCE_YES and d.get("verdict") != "kids"
+    return clean_tip(d.get("override_note") if forced_in else d.get("parent_note")), False
 
 
 def set_parent_note(lib, kind, t, note):
@@ -1336,6 +1363,8 @@ def run_once():
     decisions = load("decisions.json", {})       # keyed by the title's Plex guid (survives moves)
     overrides = load("overrides.json", {})       # your kids / not-kids labels, remembered per guid
     ages = load("ages.json", {})                 # each title's age label, and whether it is yours
+    # tips you wrote or dropped on the Parent tips page (only read here); the Simple rules write no tips at all
+    tips = load("tips.json", {}) if JUDGE != "rules" else {}
     backup = os.path.join(DATA, "decisions.before-age-groups.json")
     if AGE_GROUPS and decisions and not os.path.exists(backup):
         shutil.copy2(os.path.join(DATA, "decisions.json"), backup)   # the ages are a new field in that file
@@ -1460,11 +1489,11 @@ def run_once():
 
                 if d and MODE == "live":
                     set_ai_label(sk, kind, t, LABEL_AI_YES if d["verdict"] == "kids" else LABEL_AI_NO)
-                    note = (d.get("override_note", "") if forced_in else d.get("parent_note", "")) if is_kids else ""
-                    if NOTES and set_parent_note(sk, kind, t, note.strip()):
+                    note = tip_in_force(key, d, override, tips)[0]
+                    if NOTES and set_parent_note(sk, kind, t, note):
                         log(f"  parent tip {'set' if note else 'removed'}: {facts['title']}")
                     if NOTES and type_num == 2 and (where == "kids" or is_kids):
-                        n = set_episode_notes(sk, rk, note.strip())
+                        n = set_episode_notes(sk, rk, note)
                         if n:
                             log(f"  parent tip {'set' if note else 'removed'} on {n} episodes: {facts['title']}")
 
@@ -1807,10 +1836,10 @@ def find_form(q=""):
 def decide_cards(rows, choices, mark_guess=False):
     """mark_guess: outline the button that agrees with the guess. Not for titles in Kids that Curator doubts,
     where it would push towards taking them out."""
-    cs = []
+    cs, tips = [], load("tips.json", {})
     for key, d in rows:
         k = d["verdict"] == "kids"
-        tip = d.get("parent_note") if k else ""
+        tip = tip_in_force(key, d, None, tips)[0]      # waiting titles have no label of yours
         guess = LABEL_FORCE_YES if k else LABEL_FORCE_NO
         cs.append(pk.card(
             title_link(d), card_facts(d),
@@ -1861,10 +1890,10 @@ def sorted_this_week(waiting):
                   key=lambda kd: kd[1]["decided"], reverse=True)
     if not rows:
         return ""
-    cs = []
-    for _, d in rows[:WEEK_SHOWN]:
+    cs, tips = [], load("tips.json", {})
+    for key, d in rows[:WEEK_SHOWN]:
         k = d["verdict"] == "kids"
-        tip = d.get("parent_note") if k else ""
+        tip = tip_in_force(key, d, None, tips)[0]      # titles you labelled aren't listed here
         cs.append(pk.card(
             esc(title_of(d)), card_facts(d),
             body=(f'<div>{esc(d["reason"])}</div>' if d.get("reason") else "")
@@ -2018,6 +2047,144 @@ def render_find(q, problem=""):
     n = f"{len(rows)} title{'s' if len(rows) != 1 else ''}"
     sub = f"{n} match" if q else f"{n} you labelled; find any other to label it"
     return pk.page("Labelled titles", "".join(h), sub=sub, css=PAGE_CSS + firstrun.BRAND_CSS, width=720)
+
+
+# ---- the Parent tips page (/tips): every kids title's tip in one place, to read before movie night and to fix
+
+TIPS_SHOWN = 100        # titles listed at most
+TIPS_DID = {            # what a button on the page just did, said at the top after it
+    "saved": "Saved. Your tip is kept from now on, even when the title is judged again.",
+    "none": "Done. This title has no tip from now on.",
+    "reset": f"Done. The title is back to {WHO}'s tip (a gentle title has none).",
+}
+TIPS_CSS = """
+.intro{color:#454e57;max-width:620px;margin:0 0 24px}
+.tiptext{font-size:16px;line-height:1.5}.notip{color:#5a646e;font-style:italic}
+.cact{flex-wrap:wrap}.cact form{display:inline-flex}.cact button{min-height:44px}
+details.edit{margin:0}details.edit[open]{width:100%;order:-1}
+details.edit summary{display:inline-flex;align-items:center;min-height:44px;padding:9px 16px;border:1px solid #cbd2d8;
+  border-radius:4px;background:#fff;color:#1f262d;font-size:14.5px;font-weight:600;list-style:none}
+details.edit summary::-webkit-details-marker{display:none}
+details.edit[open] summary{display:none}
+details.edit form{display:flex;flex-direction:column;gap:8px;margin:0 0 4px}
+details.edit textarea{font:inherit;line-height:1.5;padding:8px 10px;border:1px solid #cbd2d8;border-radius:4px;
+  min-height:88px;resize:vertical}
+details.edit button{align-self:flex-start}
+"""
+
+
+def tip_rows(q=""):
+    """(key, decision, tip, yours, the judge's tip) for the kids titles: with no `q`, each one that has a tip or your choice
+    about one, newest first; with `q`, every kids title whose name holds it, so a tip can be written for any."""
+    decisions, overrides, tips = load("decisions.json", {}), load("overrides.json", {}), load("tips.json", {})
+    q = q.strip()[:FIND_MAX].lower()
+    rows = []
+    for k, d in decisions.items():
+        label = (overrides.get(k) or {}).get("label")
+        if k.isdigit() or not d.get("library") or not final_is_kids(label, d) or (q and q not in title_of(d).lower()):
+            continue
+        tip, own = tip_in_force(k, d, label, tips)
+        if q or tip or own:
+            rows.append((k, d, tip, own, tip_in_force(k, d, label, {})[0]))
+    if q:
+        return sorted(rows, key=lambda r: title_of(r[1]).lower())
+    return sorted(rows, key=lambda r: r[1].get("decided") or "", reverse=True)
+
+
+def tips_form(key, q, do, button, tip=None, label=""):
+    """One of a card's buttons. `tip` (for Save) adds the box the tip is written in."""
+    hidden = (f'<input type="hidden" name="key" value="{esc(key)}"><input type="hidden" name="do" value="{do}">'
+              f'<input type="hidden" name="q" value="{esc(q)}">')
+    if tip is None:
+        return f'<form method="post" action="tips">{hidden}<button>{button}</button></form>'
+    return (f'<details class="edit"><summary>{button}</summary><form method="post" action="tips">{hidden}'
+            f'<textarea name="tip" maxlength="{TIP_MAX}" rows="3" aria-label="{esc(label)}">{esc(tip)}</textarea>'
+            '<button class="primary">Save tip</button></form></details>')
+
+
+def render_tips(q="", problem="", note=""):
+    q = q.strip()[:FIND_MAX]
+    who = WHO[0].upper() + WHO[1:]
+    h = [menu("/tips")]
+    if problem:
+        h.append(pk.banner(esc(problem), "error"))
+    if note:
+        h.append(pk.banner(esc(note), "ok"))
+    if JUDGE == "rules":
+        h.append('<div class="intro">A parent tip is a short note about a kids title with a scary or sad moment: what '
+                 f"the title is like, and the part to know about before you press play. For example: "
+                 f"<i>{firstrun.TIP_EXAMPLE}</i></div>")
+        h.append(pk.banner("The Simple rules go by the rating and the genres, so they can't say what happens in a title "
+                           "and write no tips. Claude or a model of your own writes one for every kids title that needs "
+                           "it: choose one under " + settings_link("Who decides") + " in Settings.", "info"))
+        return pk.page("Parent tips", "".join(h), sub="needs Claude or a model", css=TIPS_CSS + firstrun.BRAND_CSS,
+                       width=720)
+    rows = tip_rows(q)
+    h.append(f'<div class="intro">For a kids title with a scary or sad moment, {WHO} writes a short note for you: what '
+             "the title is like, and the part to know about before you press play. Read them here before movie "
+             "night. If one is wrong, change it; if you don't need one, drop it. Your choice stays, even when "
+             f"{WHO} judges the title again.</div>")
+    if NOTES:
+        h.append(pk.banner(f"Each tip is at the top of its title's summary in {esc(NAME)}. A change here goes in with "
+                           "the next nightly run.", "info"))
+    else:
+        where = (f'tick <a href="/settings?step=options">Write parent tips into the summaries</a> in Settings, Options'
+                 if SAVED else "set <code>PARENT_NOTES=1</code>")
+        h.append(pk.banner(f"These tips are on this page only. To put each one at the top of its title's summary in "
+                           f"{esc(NAME)}, where the family sees it, {where}.", "info"))
+    h.append('<form class="find" method="get" action="/tips" role="search">'
+             f'<input type="search" name="q" value="{esc(q)}" maxlength="{FIND_MAX}" aria-label="Find a kids title" '
+             'placeholder="Find a kids title to read or write its tip"><button>Find</button></form>')
+    if not rows:
+        if q:
+            h.append(pk.empty(f"No kids title matches “{esc(q)}”. A title is listed once a nightly run has "
+                              "judged it for kids."))
+        elif MODE != "live":
+            h.append(pk.empty(f"No tips yet. {who} writes them as it judges titles, which starts once Curator is live "
+                              "(Tools, Going live). In preview nothing is sent to it."))
+        else:
+            h.append(pk.empty("No kids title has a tip yet. Gentle titles get none; the next nightly runs add them as "
+                              "titles are judged."))
+    cs = []
+    for key, d, tip, own, judge in rows[:TIPS_SHOWN]:
+        body = (f'<div class="tiptext">{esc(tip)}</div>' if tip else
+                '<div class="notip">No tip' + (": you chose none." if own else ".") + "</div>")
+        actions = tips_form(key, q, "save", "Change tip" if tip else "Write a tip", tip, f"Tip for {title_of(d)}")
+        if tip and (judge or not own):         # your tip on a title the judge left without one: Remove is the same
+            actions += tips_form(key, q, "none", "No tip for this one")
+        if own:
+            actions += tips_form(key, q, "reset", f"Back to {esc(WHO)}'s tip" if judge else "Remove my tip")
+        cs.append(pk.card(title_link(d), card_facts(d), body=body,
+                          badges=pk.badge("your tip" if tip else "no tip, your choice", pk.GREEN) if own else "",
+                          action=actions))
+    if cs:
+        h.append(pk.cards(cs))
+    if len(rows) > TIPS_SHOWN:
+        h.append(f'<p class="more">The newest {TIPS_SHOWN} of {len(rows)}. Find a title above to see the rest.</p>'
+                 if not q else f'<p class="more">The first {TIPS_SHOWN} of {len(rows)}. Type more of the title to narrow it.</p>')
+    n = len(rows)
+    sub = (f"{n} kids title{'s' if n != 1 else ''} match" if q else f"{n} kids title{'s' if n != 1 else ''} with a tip")
+    return pk.page("Parent tips", "".join(h), sub=sub, css=PAGE_CSS + TIPS_CSS + firstrun.BRAND_CSS, width=720)
+
+
+def save_tip(key, do, text):
+    """A button on the Parent tips page: keep your tip (`save`), no tip (`none`), or back to the judge's
+    (`reset`). Saving an empty box means no tip; anything the same as the judge's is not kept as yours.
+    Returns what it did."""
+    tips, d = load("tips.json", {}), load("decisions.json", {}).get(key) or {}
+    label = (load("overrides.json", {}).get(key) or {}).get("label")
+    judge = tip_in_force(key, d, label, {})[0]
+    if do == "save" and not text:
+        do = "none"
+    if (do == "save" and text == judge) or (do == "none" and not judge):     # nothing of yours left to keep
+        do = "reset"
+    if do == "reset":
+        tips.pop(key, None)
+    else:
+        tips[key] = {"tip": text if do == "save" else "", "title": title_of(d),
+                     "when": dt.datetime.now(TZ).isoformat(timespec="seconds")}
+    save("tips.json", tips)
+    return {"save": "saved", "none": "none", "reset": "reset"}[do]
 
 
 # ---- the Your rules page (/rules): the family's rules in a text box, a try on one title, and what they caught
@@ -2738,7 +2905,8 @@ def render_tools(problem=""):
 def menu(current):
     """The row of links under each page's title. Age groups and Settings only where this Curator has them; a
     Curator set up by environment variables is changed there, so it has no Settings page."""
-    nav = pk.nav([("/", "To decide"), ("/find", "Labelled titles"), ("/rules", "Your rules")] + ([("/ages", "Age groups")] if AGE_GROUPS else []) + [("/tools", "Tools")]
+    nav = pk.nav([("/", "To decide"), ("/find", "Labelled titles"), ("/rules", "Your rules"), ("/tips", "Parent tips")]
+                 + ([("/ages", "Age groups")] if AGE_GROUPS else []) + [("/tools", "Tools")]
                  + ([("/settings", "Settings")] if SAVED else []) + [("/updates", "Updates")], current)
     # The banner when a newer version is out; not on Settings, where Dismiss would lose what was typed.
     return nav + ("" if current in ("/settings", "/updates") else UPDATES.banner(current))
@@ -2822,7 +2990,7 @@ class DecideHandler(pk.PageHandler):
             return self.reply(200, metrics_text(), "text/plain; version=0.0.4")
         if path == "/favicon.ico":
             return self.reply(200, firstrun.LOGO, "image/svg+xml", firstrun.ICON_HEADERS)
-        if path not in ("/", "/find", "/rules", "/settings", "/ages", "/tools", "/updates") or (path == "/settings" and not SAVED) or (path == "/ages" and not AGE_GROUPS):
+        if path not in ("/", "/find", "/rules", "/tips", "/settings", "/ages", "/tools", "/updates") or (path == "/settings" and not SAVED) or (path == "/ages" and not AGE_GROUPS):
             return False
         if firstrun.refused_host(self, PAGE_HOSTS) or self.login_needed("settings" if path == "/settings" else "page"):
             return
@@ -2837,6 +3005,10 @@ class DecideHandler(pk.PageHandler):
         if path == "/rules":
             did = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("did", [""])[0]
             return self.reply(200, render_rules(note=RULES_DID.get(did, "")), pk.HTML)
+        if path == "/tips":     # a search only reads, so a GET
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            return self.reply(200, render_tips(query.get("q", [""])[0], note=TIPS_DID.get(query.get("did", [""])[0], "")),
+                              pk.HTML)
         if path == "/find":     # a search only reads, so a GET
             q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("q", [""])[0]
             return self.reply(200, render_find(q), pk.HTML)
@@ -2868,6 +3040,8 @@ class DecideHandler(pk.PageHandler):
             return self.post_age(key, form.get("group", ""))
         if path == "/leave-out":
             return self.post_leave_out(form)
+        if path == "/tips":
+            return self.post_tips(form)
         if path == "/rules" or path.startswith("/rules/"):
             return self.post_rules(path, form)
         d = load("decisions.json", {}).get(key)
@@ -3005,6 +3179,29 @@ class DecideHandler(pk.PageHandler):
             return self.reply(503, render_rules(problem), pk.HTML)
         self.reply(303, "", headers={"Location": "/rules#try"})
 
+    def post_tips(self, form):
+        """The Parent tips page's buttons. Only kids titles have a tip, and none with the Simple rules."""
+        key, do, q = form.get("key", ""), form.get("do", ""), form.get("q", "")[:FIND_MAX]
+        d = load("decisions.json", {}).get(key)
+        label = (load("overrides.json", {}).get(key) or {}).get("label")
+        if JUDGE == "rules" or do not in ("save", "none", "reset") or not d or not final_is_kids(label, d):
+            return self.reply(400, "bad request")
+        text = clean_tip(form.get("tip", "")) if do == "save" else ""
+        if do == "save" and len(" ".join(form.get("tip", "").split())) > TIP_MAX:
+            return self.reply(400, render_tips(q, f"That tip is longer than {TIP_MAX} characters. Shorten it and save "
+                                                  "again."), pk.HTML)
+        if not _run_lock.acquire(timeout=5):   # the nightly run reads the same file
+            return self.reply(503, render_tips(q, "Curator is doing its nightly run. Try again in a few minutes."), pk.HTML)
+        try:
+            did = save_tip(key, do, text)
+            log(f"parent tips page: {title_of(d)} -> {did}")
+        except OSError as e:
+            log(f"parent tips page failed for {title_of(d)}: {type(e).__name__}: {e}")
+            return self.reply(500, render_tips(q, f"Couldn't save: {e}"), pk.HTML)
+        finally:
+            _run_lock.release()
+        self.reply(303, "", headers={"Location": "/tips?" + urllib.parse.urlencode({**({"q": q} if q else {}), "did": did})})
+
     def post_age(self, key, group):
         """The Age groups page's Change button. `group` is one of AGE_GROUPS, or empty for Curator's choice."""
         rec = load("ages.json", {}).get(key)
@@ -3039,8 +3236,32 @@ def serve_page():
 
 # ---------------------------------------------------------------- weekly email
 
-def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(), ages=None):
-    """The weekly email as (subject, plain text, HTML): a short summary and a link to the decide page."""
+NEW_IN_KIDS_SHOWN = 10      # of the titles moved into Kids this week, the newest listed in the email
+
+
+def new_in_kids(moves, decisions):
+    """(title, its tip: "" for none, None when no decision matches the name) for each title moved into a Kids
+    library this week and still for kids, newest first: what the weekly email puts in front of a parent before
+    the weekend. `moves` is the week's moves."""
+    kids_libs = {g["kids"] for g in GROUPS}
+    overrides, tips = load("overrides.json", {}), load("tips.json", {})
+    by_title = {title_of(d): (k, d) for k, d in decisions.items() if not k.isdigit() and d.get("library")}
+    out, seen = [], set()
+    for mv in reversed(moves):
+        if mv.get("to") not in kids_libs or mv.get("title") in seen:
+            continue
+        seen.add(mv["title"])
+        k, d = by_title.get(mv["title"], ("", None))
+        label = (overrides.get(k) or {}).get("label")
+        if d and not final_is_kids(label, d):       # moved in and out again since
+            continue
+        out.append((mv["title"], tip_in_force(k, d, label, tips)[0] if d else None))   # None: no decision to read
+    return out
+
+
+def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(), ages=None, new_kids=()):
+    """The weekly email as (subject, plain text, HTML): a short summary and a link to the decide page.
+    `new_kids`: new_in_kids(), listed with their tips when a model writes them."""
     n_kids = sum(1 for d in recent if d["verdict"] == "kids")
     to_kids = sum(1 for mv in moves if "kids" in mv["to"].lower())   # "to" is the library name
     subject = f"{NAME} kids library: {pending} title{'s' if pending != 1 else ''} to decide" if pending \
@@ -3068,6 +3289,13 @@ def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(
     if n_logos:
         week += f" Replaced {n_logos} wrong title logo{'s' if n_logos != 1 else ''}."
     text += [f"Wrong title logo that Curator could not replace: {e['title']} shows '{e['shown']}' ({e['result']})" for e in bad_logos]
+    shown = list(new_kids)[:NEW_IN_KIDS_SHOWN]
+    more = len(new_kids) - len(shown)
+    tips_url = f"{PAGE_URL.rstrip('/')}/tips" if PAGE_URL else ""
+    rest = (f"And {more} more" + (f": {tips_url}" if tips_url else " on Curator's Parent tips page") + ".") if more else ""
+    if shown:
+        text += (["", "New in Kids this week:"] + [f"- {t}" + ("" if tip is None else f": {tip or 'nothing to flag.'}")
+                                                    for t, tip in shown] + ([rest] if rest else []))
 
     h = [pk.tiles([("To decide", pending, pk.AMBER if pending else pk.GREY), ("Judged for kids", n_kids, pk.INK),
                    ("Judged not for kids", len(recent) - n_kids, pk.INK), ("Titles moved", len(moves), pk.INK)])]
@@ -3076,6 +3304,15 @@ def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(
                  "sure about, or ones in a Kids library it doubts. Open the page and choose for each one.</p>")
     else:
         h.append('<p style="margin:0">Nothing is waiting for you.</p>')
+    if shown:
+        h.append(pk.section("New in Kids this week", n=len(new_kids)))
+        h.append("".join(f'<p style="margin:0 0 12px"><b>{esc(t)}</b><br>'
+                         + ("" if tip is None else f"Parent tip: {esc(tip)}" if tip
+                            else f'<span style="color:{pk.MUTED}">Nothing to flag.</span>')
+                         + "</p>" for t, tip in shown))
+        if more:
+            h.append(f'<p style="margin:0">And {more} more' + (f' on the <a href="{esc(tips_url)}">Parent tips page</a>.'
+                                                              if tips_url else " on Curator's Parent tips page.") + "</p>")
     for e in unfixed:
         h.append(pk.banner(f"{NAME} shows the wrong match for {esc(e['library'])} &lsquo;{esc(e['folder'])}&rsquo;: "
                            f"{esc(e['was'])} instead of {esc(e['want'])} ({esc(e['result'])}). "
@@ -3108,7 +3345,8 @@ def weekly_report(test=None):
     matches = [e for e in load("matches.json", []) if dt.datetime.fromisoformat(e["when"]) >= since]
     logos = [e for e in load("logo_fixes.json", []) if dt.datetime.fromisoformat(e["when"]) >= since]
     subject, text, html = render_report(recent, moves, kids_total, m, len(pending_decisions()), matches, logos,
-                                        load("ages.json", {}) if AGE_GROUPS else None)
+                                        load("ages.json", {}) if AGE_GROUPS else None,
+                                        new_in_kids(moves, decisions) if JUDGE != "rules" else ())
     pk.send_email(subject, text, html, test=test)
     log(f"weekly report sent: {subject}")
     if not test:

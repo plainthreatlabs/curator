@@ -126,6 +126,9 @@ GUIDES = {
     **{f"ages-{k}": ("docs/age-groups.md", k) for k in KINDS},
     **{f"child-{k}": ("docs/child-accounts.md", k) for k in KINDS},
 }
+# A made-up tip, the way the judge writes one, for the pages that say what a tip is
+TIP_EXAMPLE = ("A bright animated pirate adventure with songs and slapstick sword fights. A loud, dark storm at sea "
+               "comes about an hour in, so a little one may want you close for that part.")
 GUIDE_TEXT = {"password": "About the page login", "notes": "About parent tips", "ages": "About age groups",
               "tautulli": "About Most Watched", "MATCH_FIX": "About the match check", "LOGO_CHECK": "About the logo check",
               "AGE_LABELS": "Turning age labels on", "SWEEP_MINUTES": "About the leak sweep",
@@ -1223,8 +1226,10 @@ def render(w, step, error="", form=None):
         if model:
             inner += tick("Write parent tips into the summaries", "notes",
                           form.get("notes") if form else w.val("PARENT_NOTES", "0") == "1",
-                          f"{model} writes a short tip for parents about each kids title. Ticked, Curator adds it to "
-                          f"the title's summary in {name}." + guide("notes"))
+                          f"{model} writes a short tip for each kids title with a scary or sad moment, such as: "
+                          f"<i>{TIP_EXAMPLE}</i> You can read and change them all on Curator's Parent tips page. "
+                          f"Ticked, Curator also puts each one at the top of the title's summary in {name}, where the "
+                          "family sees it." + guide("notes"))
         inner += field("Age groups", "age_groups", form.get("age_groups", w.val("AGE_GROUPS")),
                        "Optional. Ages with commas between them. Curator then labels each kids title with the "
                        "youngest group it suits (<code>age-4</code>, <code>age-7</code>, <code>age-10</code>), and "
