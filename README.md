@@ -589,7 +589,7 @@ waiting for you.
 
 ```sh
 docker build -t curator:test .
-docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest -v test_curator test_mediaserver test_firstrun test_updates
+docker run --rm -v "$PWD":/src:ro -e DATA_DIR=/tmp -w /src curator:test python -B -m unittest -v test_curator test_mediaserver test_firstrun test_updates test_scale
 docker run --rm -v "$PWD":/src:ro -w /src curator:test python -B -m unittest test_demo
 ```
 
