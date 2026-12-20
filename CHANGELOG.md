@@ -3,6 +3,37 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.10.0
+
+The Age groups page now says what to do on each child's account and shows where a rating gets a title's age
+wrong. Upgrading is optional; nothing needs to be done by hand.
+
+**Added**
+- **Each child's account**, at the top of the Age groups page: one line per group with the labels (on
+  Jellyfin and Emby, tags) to allow a child of that age, including any age label of yours between two groups,
+  and how many titles that gives them. While age labels are on preview it says to wait until they are live.
+- **Where Curator and the rating disagree**, on the same page: the kids titles Claude or your model put in an
+  older or a younger group than their rating would, each with the reason and its parent tip. US ratings only;
+  not shown with the Simple rules, where the age is the rating.
+
+**Changed**
+- The Age groups box on the setup and Settings pages says who it is for: children far apart in age.
+
+**Fixed**
+- A title deleted from the server stayed on the Age groups page and in its counts. It leaves them after the
+  next nightly run that sees every library. A group you chose for it is kept, and goes back on the title if
+  it returns.
+
+**Tests**
+- Unit tests for the account lines (a label of yours between groups, the counts), the titles against their
+  rating (unrated, your own label and the Simple rules left out), and a deleted title leaving the page, coming
+  back with your choice or with Curator's label still known as Curator's, and a run that missed a library
+  marking nothing. The demo has three age groups and shows both lists.
+
+**Docs**
+- The age groups guide starts with who needs it, and answers why not a library per child or the server's
+  rating limit. The README's comparison row says the same, and shows the Age groups page.
+
 ## 1.9.0
 
 Parent tips are on a page of their own now: read every kids title's tip before movie night, change one that's

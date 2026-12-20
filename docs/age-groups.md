@@ -11,7 +11,7 @@ your libraries and the moves stay as they are. It is off until you set it.
 If you tag titles for the youngest child by hand today, this is the same idea without the tagging: every
 kids title gets its age label, including the ones added after tonight.
 
-<img src="images/ages.png" width="520" alt="The Age groups page: kids titles listed under From age 4 and From age 7, each with a menu to move it to another group">
+<img src="images/ages.png" width="520" alt="The Age groups page: for each child's account the labels to allow and how many titles they give, then an old G film Curator put from age 10 and the titles it put younger than their rating, each with the reason">
 
 ## Do you need it?
 
@@ -77,7 +77,16 @@ Then restart Curator (`docker compose up -d`).
 
 **Start in preview.** With `AGE_LABELS=preview` Curator works out every group and writes no label. After the
 next nightly run (or **Run now** on the Tools page), open Curator's page and open
-**Age groups** at the top: every kids title is listed under its group. When the list looks right, set
+**Age groups** at the top: every kids title is listed under its group. Above the lists:
+
+- **Each child's account** has a line per group: the labels to allow a child of that age, and how many
+  titles they give.
+- **Where Curator and the rating disagree** lists the kids titles in an older or a younger group than their
+  rating would put them in, each with the reason and its parent tip. These are the titles a rating limit
+  on the server gets wrong. It counts US ratings only, and isn't shown with the Simple rules, where the age
+  is the rating.
+
+When the list looks right, set
 `AGE_LABELS=live` (or choose Live on the Advanced step) and the next run labels the titles.
 
 Good to know:
@@ -94,6 +103,8 @@ Good to know:
   `data/decisions.before-age-groups.json`.
 - With `JUDGE=rules` there is no model to ask, so the age comes from the rating: TV-Y is 2, G and TV-G are
   5, TV-Y7 is 7, PG and TV-PG are 8.
+- A title deleted from the server leaves the page and the counts after the next nightly run. A group you
+  chose for it is kept, and goes back on the title if it returns.
 
 ## Your own choice wins
 
@@ -110,7 +121,9 @@ older title to one child without moving it.
 
 ## Restrict each child's account
 
-Do this once per child. The menu names below can differ a little between server versions.
+Do this once per child. The labels to allow each child are on Curator's Age groups page, under **Each
+child's account**, with any label of yours that sits between two groups. The menu names below can differ a
+little between server versions.
 
 ### Plex
 

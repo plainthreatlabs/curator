@@ -1231,10 +1231,11 @@ def render(w, step, error="", form=None):
                           f"Ticked, Curator also puts each one at the top of the title's summary in {name}, where the "
                           "family sees it." + guide("notes"))
         inner += field("Age groups", "age_groups", form.get("age_groups", w.val("AGE_GROUPS")),
-                       "Optional. Ages with commas between them. Curator then labels each kids title with the "
-                       "youngest group it suits (<code>age-4</code>, <code>age-7</code>, <code>age-10</code>), and "
-                       f"you let each child's {name} account see only the labels for their age. Leave empty for "
-                       "one kids library with no age groups." + guide("ages")
+                       "Optional, for children far apart in age: their ages, with commas between them. Each "
+                       f"child's {name} account then gets its own list from the one kids library. Curator labels "
+                       "each kids title with the youngest group it suits (<code>age-4</code>, <code>age-7</code>, "
+                       "<code>age-10</code>), and its Age groups page shows which labels to allow each child. Leave "
+                       "empty with one child, or children close in age." + guide("ages")
                        + guide(f"ages-{w.kind}", f"Restricting an account in {name}"), placeholder="4, 7, 10")
         if model or w.kind == "plex":
             inner += '<h3 class="g">Extras</h3>'

@@ -56,7 +56,7 @@ import updates         # the daily update check and the Updates page
 from mediaserver import http_json
 from pagekit import esc
 
-VERSION = "1.9.0"      # the release this is; the release workflow refuses a tag that doesn't match it
+VERSION = "1.10.0"     # the release this is; the release workflow refuses a tag that doesn't match it
 
 # ---------------------------------------------------------------- settings
 
@@ -1207,10 +1207,20 @@ def sync_age(t, ages, lib, kind, min_age, is_kids, library):
     return label
 
 
+def forget_gone_ages(ages, seen):
+    """After a full run that saw every library: a title the run didn't find is marked gone, so the Age groups
+    page and the counts leave it out. Nothing is deleted: a title can be missed by one run and still be there
+    with its label, and the record is what tells Curator's label from yours. sync_age writes a new record when
+    the title is seen again, and puts your label back on it."""
+    for key in [k for k in ages if k not in seen]:
+        ages[key]["gone"] = True
+    save("ages.json", ages)
+
+
 def age_counts(ages):
-    """[(label, how many titles)], youngest group first."""
+    """[(label, how many titles)], youngest group first. Titles gone from the server don't count."""
     counts = {}
-    for rec in ages.values():
+    for rec in (r for r in ages.values() if not r.get("gone")):
         counts[rec["label"]] = counts.get(rec["label"], 0) + 1
     return sorted(counts.items(), key=lambda kv: int(kv[0].split("-")[1]))
 
@@ -1383,6 +1393,7 @@ def run_once():
     libraries = SERVER.libraries()
     preview = []
     seen = set()
+    every_library = True         # False once a group is skipped: then `seen` is not the whole server
     # What this run found, for the tally on the decide page (status.json)
     found = {"looked": 0, "kids": 0, "not_kids": 0, "unjudged": 0, "to_kids": 0, "to_main": 0, "stuck": 0}
 
@@ -1391,6 +1402,7 @@ def run_once():
         secs = {where: libraries.get(g[where]) for where in ("main", "kids")}
         if not secs["main"] or not secs["kids"]:
             log(f"library {g['main']!r} or {g['kids']!r} not found, group skipped")
+            every_library = False
             continue
         # Radarr/Sonarr's view: which folder each title is in, by TMDb (movies) or TVDB (shows) id
         id_field = "tmdbId" if g["arr"] == "radarr" else "tvdbId"
@@ -1585,6 +1597,8 @@ def run_once():
         except Exception as e:
             log(f"logo check failed: {type(e).__name__}: {e}")
 
+    if AGE_GROUPS and not ONLY and every_library:
+        forget_gone_ages(ages, seen)
     if AGE_GROUPS:
         log("age groups: " + (", ".join(f"{n} in {lab}" for lab, n in age_counts(ages)) or "no kids title has an age yet")
             + ("" if MODE == "live" and AGE_LABELS == "live" else "; preview, so no age label was written"))
@@ -2528,23 +2542,91 @@ def tried_cards():
     return pk.cards(cs)
 
 
-# ---- the Age groups page (/ages): every kids title under its group, with a way to move it to another one
+# ---- the Age groups page (/ages): what each child's account sees, the titles whose age differs from their
+# rating, and every kids title under its group, with a way to move it to another one
 
 AGES_CSS = """
 .intro{color:#454e57;max-width:620px;margin:0 0 24px}
 .cact form{display:flex;gap:8px}.cact select,.cact button{min-height:44px}
+details.caught{margin:0 0 12px}details.caught summary{font-size:15px;padding:10px 0}
+details.caught .intro{margin:4px 0 16px}
 """
 
 
+def label_age(rec):
+    return int(rec["label"].split("-")[1])
+
+
+def age_allow(ages, g):
+    """The age labels for a child of group `g`: every group up to g, and any age label of yours in between."""
+    return sorted({a for a in AGE_GROUPS if a <= g} | {label_age(r) for r in ages.values() if label_age(r) <= g})
+
+
+def age_vs_rating(ages, decisions):
+    """Kids titles the judge put in an older or a younger group than their rating would: (older, younger), as
+    (key, decision, group, group by the rating). Only the judge's own ages count: not the Simple rules (there the
+    age is the rating), not your age labels, and not a rating Curator has no age for (unrated, another
+    country's). A kids pick of yours the judge thought not for kids has no age of its own, so it is left out."""
+    older, younger = [], []
+    if JUDGE == "rules":
+        return older, younger
+    for k, r in ages.items():
+        d = decisions.get(k) or {}
+        if (r.get("own") or d.get("verdict") != "kids"
+                or d.get("source") in ("rating", "rules") or not d.get("min_age") or d.get("rating") not in RULES_AGES):
+            continue
+        g, by_rating = group_for(d["min_age"]), group_for(RULES_AGES[d["rating"]])
+        if r["label"] == f"age-{g}" and g != by_rating:
+            (older if g > by_rating else younger).append((k, d, g, by_rating))
+    return [sorted(rows, key=lambda row: (row[1].get("title") or "").lower()) for rows in (older, younger)]
+
+
+def child_cards(ages):
+    """One card per group: the child it is for, how many titles they get, and the labels to allow them."""
+    word = "labels" if IS_PLEX else "tags"
+    cs = []
+    for i, g in enumerate(AGE_GROUPS):
+        nxt = AGE_GROUPS[i + 1] if i + 1 < len(AGE_GROUPS) else None
+        who = ("Every child" if len(AGE_GROUPS) == 1 else f"A child under {nxt}" if i == 0
+               else f"A child of {g} to {nxt - 1}" if nxt else f"A child of {g} or older")
+        allow = age_allow(ages, g)
+        n = sum(1 for r in ages.values() if label_age(r) <= g)
+        cs.append(pk.card(esc(who), facts=[("Titles", str(n), ""),
+                                           (f"In {NAME}, allow only these {word}", ", ".join(f"age-{a}" for a in allow), "")]))
+    return pk.cards(cs)
+
+
+def rating_cards(rows, tips, overrides):
+    cs = []
+    for k, d, g, by_rating in rows[:CAUGHT_SHOWN]:
+        tip = tip_in_force(k, d, (overrides.get(k) or {}).get("label"), tips)[0]
+        body = (f'<div>{esc(d["reason"])}</div>' if d.get("reason") else "") + (
+            f'<div class="cnote">Parent tip: {esc(tip)}</div>' if tip else "")
+        cs.append(pk.card(esc(title_of(d)), card_facts(d), body=body,
+                          facts=[("By its rating", f"from age {by_rating}", ""), ("Here", f"from age {g}", "new")],
+                          href="/find?" + urllib.parse.urlencode({"q": (d.get("title") or "")[:FIND_MAX]})))
+    return pk.cards(cs)
+
+
+def rating_fold(title, rows, intro, tips, overrides):
+    if not rows:
+        return ""
+    n = f"{len(rows)}" if len(rows) <= CAUGHT_SHOWN else f"{CAUGHT_SHOWN} of {len(rows)}"
+    few = " open" if len(rows) <= CAUGHT_OPEN else ""
+    return (f'<details class="caught"{few}><summary>{esc(title)} ({n})</summary><div class="intro">{intro}</div>'
+            + rating_cards(rows, tips, overrides) + "</details>")
+
+
 def render_ages(problem=""):
-    ages = load("ages.json", {})
+    ages = {k: r for k, r in load("ages.json", {}).items() if not r.get("gone")}
     live = MODE == "live" and AGE_LABELS == "live"
     h = [menu("/ages")]
     if problem:
         h.append(pk.banner(esc(problem), "error"))
-    h.append(f'<div class="intro">Each kids title has one age label, for the youngest group it suits. In {NAME}, let '
-             "each child's account see only the labels up to their age. To move a title, choose another group here or "
-             f"change its label in {NAME}: your choice stays.</div>")
+    h.append('<div class="intro">Each kids title has one age label, for the youngest group it suits, judged by what '
+             f"happens in it. Each child's {NAME} account then sees only the labels up to their age, all from the one "
+             "kids library. To move a title, choose another group below or change its label in "
+             f"{NAME}: your choice stays.</div>")
     if not live:
         where = "in Settings, Advanced" if SAVED else "in your settings (AGE_LABELS)"
         h.append(pk.banner("Preview: this is what Curator would label. Nothing is labelled yet; when the list looks "
@@ -2552,7 +2634,30 @@ def render_ages(problem=""):
                            "away.", "info"))
     if not ages:
         h.append(pk.empty("No title has an age group yet. The nightly run fills them in."))
-    for g in AGE_GROUPS + sorted({int(r["label"].split("-")[1]) for r in ages.values()} - set(AGE_GROUPS)):
+    else:
+        h.append(pk.section("Each child's account"))
+        how = (firstrun.guide(f"ages-{SERVER.kind}", f"the steps in {NAME}") if SERVER
+               else firstrun.guide("ages", "the steps")).strip()
+        h.append(f'<div class="intro">Do this once for each child ({how}).'
+                 + ("" if live else " <b>Wait until age labels are live</b> and a run has written them: before that "
+                    "no title has a label, so a restricted account would see an empty library.") + "</div>")
+        h.append(child_cards(ages))
+        above = sorted({label_age(r) for r in ages.values()} - set(AGE_GROUPS) - set(range(AGE_GROUPS[-1] + 1)))
+        if above:     # a label of yours between two groups is already in the lists above
+            h.append('<div class="intro">' + ", ".join(f"age-{a}" for a in above)
+                     + (" is a label" if len(above) == 1 else " are labels") + " of yours above every group: "
+                     "allow it too for a child that age or older.</div>")
+        older, younger = age_vs_rating(ages, load("decisions.json", {}))
+        if older or younger:
+            tips, overrides = load("tips.json", {}), load("overrides.json", {})
+            h.append(pk.section("Where Curator and the rating disagree"))
+            h.append(rating_fold("Older than the rating says", older,
+                                 "A rating limit on the server would let a younger child see these. Curator put them "
+                                 "in an older group for what happens in them.", tips, overrides))
+            h.append(rating_fold("Younger than the rating says", younger,
+                                 "A rating limit on the server would keep these from a younger child. Curator found "
+                                 "them gentle enough for a younger group.", tips, overrides))
+    for g in AGE_GROUPS + sorted({label_age(r) for r in ages.values()} - set(AGE_GROUPS)):
         label = f"age-{g}"
         rows = sorted(((k, r) for k, r in ages.items() if r["label"] == label), key=lambda kr: (kr[1].get("title") or "").lower())
         if not rows:
@@ -2590,7 +2695,7 @@ def set_age(key, group):
         add = [keep] if keep and not any(x.lower() == keep for x in have) else []
         if stale or add:
             SERVER.set_labels(lib, g["kind"], t, add, stale)
-    ages[key] = {**rec, "label": label, "own": bool(group), "rk": found[0][1]["id"]}
+    ages[key] = {**{f: v for f, v in rec.items() if f != "gone"}, "label": label, "own": bool(group), "rk": found[0][1]["id"]}
     save("ages.json", ages)
     return f"{label} ({'yours' if group else 'back to Curator'})"
 

@@ -108,6 +108,10 @@ kids title with the youngest group it suits: `age-4`, `age-7` or `age-10`. You t
 on the server see only the labels up to their age, so a four-year-old and a ten-year-old get different
 lists from the same kids library. The age comes from what happens in the title, not from its rating. It
 starts in preview, your own age label on a title always wins, and one command removes the labels again.
+Its page says which labels to allow each child, and lists the titles where a rating limit would get it wrong.
+
+<img src="docs/images/ages.png" width="520" alt="The Age groups page: for each child's account the labels to allow and how many titles they give, then an old G film Curator put from age 10 and the titles it put younger than their rating, each with the reason">
+
 The guide, with the steps for each server: [docs/age-groups.md](docs/age-groups.md).
 What is planned next is in [ROADMAP.md](ROADMAP.md).
 
@@ -438,8 +442,8 @@ and moves it straight away (when `MOVES` is live).
 <img src="docs/images/decide-phone.png" width="260" alt="The decide page on a phone: 7 of 508 titles are waiting, what the last run found, and the first two titles with their buttons side by side">
 
 With age groups on, a kids guess says which group it would go in, and the **Age groups** link at the top
-opens a second page behind the same login: every kids title under its group, with a way to move it to
-another one.
+opens a second page behind the same login: the labels to allow each child's account, the titles where
+Curator and the rating disagree, and every kids title under its group, with a way to move it to another one.
 
 The page can change your library, so it is never open to whoever can reach the port, and you should not
 expose it to the internet. The example Compose file binds it to `127.0.0.1`. To reach it from other devices

@@ -45,7 +45,9 @@ class Demo(unittest.TestCase):
         self.assertIn("Curator, the week to Sunday 11 January", get("/email"))      # not today: the pictures must not change daily
         self.assertIn("Curator settings", get("/settings"))
         ages = get("/ages")
-        for part in ("From age 4", "From age 7", "Tiny Tractors", "your choice", "Preview: this is what Curator would label"):
+        for part in ("From age 4", "From age 7", "Tiny Tractors", "your choice", "Preview: this is what Curator would label",
+                     "A child of 7 to 9", "age-4, age-7, age-10", "Older than the rating says (1)",
+                     "Wren and the Winter Wolves", "Younger than the rating says (", "Wait until age labels are live"):
             self.assertIn(part, ages)
         self.assertNotIn("Ledger of Smoke", ages)                           # a not-kids title has no age group
         tips = get("/tips")

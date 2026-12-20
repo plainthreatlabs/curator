@@ -10,7 +10,8 @@ folder that is gone when the demo stops.
     /code     the setup-code page      /settings the Settings page
     /email    the weekly email         /tools    the Tools page
     /updates  the Updates page, with a made-up newer version (its banner starts dismissed)
-    /ages     the Age groups page: one kids library split for a 4-year-old and a 7-year-old
+    /ages     the Age groups page: one kids library split by age, what each child's account gets, and the
+              titles whose age is not the one their rating gives
     /find     the Labelled titles page: the titles labelled by hand; search for any title to label it
     /rules    the Your rules page: the family's rules in a text box, a try on one title, what the rules caught
     /tips     the Parent tips page: every kids title's tip, one of them changed by the family
@@ -49,7 +50,7 @@ ANSWERS = {      # the setup page's answers; example.com addresses, no real keys
                 "KIDS_TV_ROOT": "/media/TV/_Kids"},
     "claude": {"judge": os.environ.get("JUDGE", "claude"), "audience": "ages 4 and 7", "budget": "1",
                "llm_url": "http://ollama.example.com:11434/v1", "llm_model": "llama3.2:3b", "middle": "ask"},
-    "options": {"tz": "Europe/London", "run_at": "02:15", "notes": "1", "age_groups": "4, 7"},
+    "options": {"tz": "Europe/London", "run_at": "02:15", "notes": "1", "age_groups": "4, 7, 10"},
     "advanced": {"MATCH_FIX": "preview", "LOGO_CHECK": "preview", "AGE_LABELS": "preview", "REPORT_WEEKDAY": "6"},
 }
 firstrun.check_server = lambda kind, url, key: list(LIBRARIES)
@@ -142,7 +143,12 @@ def titles():
             ("The Scarecrow's Lantern", 1979, "Movies", "G", ["Fantasy"], "not-kids",
              "Rated G in 1979, but a barn fire and a long night chase by the scarecrow would frighten a young child.", ""),
             ("Mabel's Travelling Zoo", 1961, "Movies", "unrated", ["Comedy", "Family"], "kids",
-             "Not rated: a gentle comedy about a zoo on the road, with nothing frightening in it.", "")]
+             "Not rated: a gentle comedy about a zoo on the road, with nothing frightening in it.", ""),
+            ("Wren and the Winter Wolves", 1982, "Movies", "G", ["Animation", "Adventure"], "kids",
+             "Rated G in 1982: a fine animated journey, but wolves hunt the heroes through a blizzard and the wren "
+             "loses her mother early on.",
+             "A beautiful old animated adventure. The wolves' night chase and the mother's loss in the first "
+             "half hour are a lot for under-8s, so watch that part together.")]
     for i, (title, year, library, rating, genres, verdict, reason, note) in enumerate(sure):
         kids_genre = ", ".join(g for g in genres if g in ("Animation", "Family"))
         plain = f"Rated {rating}, {'genre ' + kids_genre if kids_genre else 'no kids genre'}."
@@ -151,6 +157,9 @@ def titles():
                                  "parent_note": "" if RULES else note, "source": "demo", "rating": rating,
                                  "genres": genres, "in_kids": False,
                                  "decided": (now - dt.timedelta(days=2, hours=i)).isoformat(timespec="seconds")}
+    if not RULES:      # the judge's ages for the kids titles it was sure of: two gentler than their rating, one rougher
+        for i, age in ((0, 4), (2, 6), (4, 2), (6, 7), (8, 3), (10, 4), (11, 9)):
+            out[f"demo-sure-{i}"]["min_age"] = age
     return out
 
 
@@ -168,7 +177,8 @@ AGES = {"demo-0": ("Captain Marmalade and the Sky Pirates", "Movies", 7, False),
         "demo-sure-2": ("The Great Marble Race", "Movies", 7, False),
         "demo-sure-4": ("Tiny Tractors", "TV Shows", 4, False),
         "demo-sure-6": ("Moss and Acorn", "TV Shows", 7, True),
-        "demo-sure-8": ("Balloon Day", "Movies", 4, False)}
+        "demo-sure-8": ("Balloon Day", "Movies", 4, False),
+        "demo-sure-11": ("Wren and the Winter Wolves", "Movies", 10, False)}
 write("ages.json", {k: {"label": f"age-{a}", "own": own, "rk": k, "title": t, "library": lib}
                     for k, (t, lib, a, own) in AGES.items()})
 # Titles labelled by hand: two on the decide page, and one in Plex that overrules the judge (the Find page lists them).

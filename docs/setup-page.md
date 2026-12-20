@@ -108,9 +108,10 @@ the code, which is on a line that starts with `page code:`, not the setup code. 
 - **Tautulli address and API key** (Plex only): for the
   [Most Watched collections](features.md#most-watched-collections).
 
-**Age groups** is one of the optional boxes: ages with commas between them, like `4, 7, 10`. Curator then
-labels each kids title for the youngest group it suits, and you limit each child's account to the labels
-for their age. Leave it empty for one kids library without groups. [Age groups](age-groups.md) explains it.
+**Age groups** is one of the optional boxes, for children far apart in age: their ages with commas between
+them, like `4, 7, 10`. Curator then labels each kids title for the youngest group it suits, and its Age groups
+page shows which labels to allow on each child's account. Leave it empty with one child, or children close in
+age. [Age groups](age-groups.md) explains it.
 
 ## 7. Advanced
 

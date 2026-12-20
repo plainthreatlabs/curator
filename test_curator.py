@@ -11,6 +11,7 @@ import importlib
 import io
 import json
 import os
+import re
 import tempfile
 import threading
 import time
@@ -985,6 +986,67 @@ class AgeGroups(unittest.TestCase):
         self.assertEqual({t["title"] for ts in c.SERVER.lib.values() for t in ts if any(x.startswith("age-") for x in t["labels"])},
                          {"Ledger of Smoke", "Kite Club"})
         self.assertEqual(sorted(r["title"] for r in c.load("ages.json", {}).values()), ["Kite Club", "Ledger of Smoke"])
+
+    def test_the_page_says_what_each_child_sees_and_where_the_rating_is_wrong(self):
+        c = reloaded(**{**self.ON, "AGE_LABELS": "preview"})
+        def kid(title, rating, min_age, source="claude"):
+            return {"verdict": "kids", "confidence": "high", "reason": f"why {title}", "parent_note": f"tip {title}",
+                    "source": source, "title": title, "year": 2000, "library": "Movies", "rating": rating,
+                    "genres": ["Animation"], "min_age": min_age}
+        c.save("decisions.json", {"key-Wren": kid("Wren", "G", 9), "key-Race": kid("Race", "PG", 7),
+                                  "key-Tractors": kid("Tractors", "TV-Y", 2), "key-Zoo": kid("Zoo", "unrated", 8),
+                                  "key-Own": kid("Own", "G", 9), "key-Rules": kid("Rules", "G", 9, "rules")})
+        rec = lambda title, a, **more: {"label": f"age-{a}", "own": False, "rk": title, "title": title, "library": "Movies", **more}
+        ages = {"key-Wren": rec("Wren", 10), "key-Race": rec("Race", 7), "key-Tractors": rec("Tractors", 4),
+                "key-Zoo": rec("Zoo", 10), "key-Own": rec("Own", 5, own=True), "key-Rules": rec("Rules", 10),
+                "key-Old": rec("Old", 4, gone=True), "key-Teen": rec("Teen", 12, own=True)}
+        c.save("ages.json", ages)
+        older, younger = c.age_vs_rating(ages, c.load("decisions.json", {}))
+        # unrated, your own label and the Simple rules' ages are left out; a G film judged 9 is older than G's group
+        self.assertEqual(([k for k, *_ in older], [k for k, *_ in younger]), (["key-Wren"], ["key-Race"]))
+        self.assertEqual(older[0][2:], (10, 7))
+        self.assertEqual(c.age_allow(ages, 7), [4, 5, 7])                  # your age-5 sits between the groups
+        page = c.render_ages()
+        for part in ("A child under 7", "A child of 7 to 9", "A child of 10 or older", "allow only these tags",
+                     "age-4, age-5, age-7, age-10", "age-12 is a label of yours above every group",
+                     "Wait until age labels are live",
+                     "Older than the rating says (1)", "Younger than the rating says (1)", "Parent tip: tip Wren",
+                     "from age 10"):
+            self.assertIn(part, page)
+        self.assertNotIn("Old", page.replace("older", "").replace("Older", ""))   # gone from the server
+        self.assertNotIn("age-5 is", page)                                 # between groups: already in the lists
+        titles = re.findall(r'<div class="facts"><div><span class="lab">Titles</span><span class="val">(\d+)', page)
+        self.assertEqual(titles, ["1", "3", "6"])
+        self.assertNotIn("rating disagree", reloaded(**{**self.ON, "JUDGE": "rules"}).render_ages())
+        self.assertNotIn("Wait until", reloaded(**self.ON).render_ages())
+
+    def test_titles_gone_from_the_server_leave_the_counts(self):
+        def stale():
+            c.save("ages.json", {"key-Gone": {"label": "age-4", "own": False, "rk": "9", "title": "Gone", "library": "Movies"},
+                                 "key-Mine": {"label": "age-7", "own": True, "rk": "8", "title": "Mine", "library": "Movies"}})
+        c = reloaded(**self.ON, JUDGE="rules", MATCH_FIX="off")
+        c.SERVER = LabelServer({"Kids Movies": [a_title("1", "Balloon Day")], "Movies": []})
+        stale()
+        c.run_once()
+        ages = c.load("ages.json", {})
+        self.assertEqual((ages["key-Gone"]["gone"], ages["key-Mine"]["gone"]), (True, True))   # marked, not deleted
+        self.assertEqual(c.age_counts(ages), [("age-7", 1)])                     # Balloon Day only
+        page = c.render_ages()
+        self.assertNotIn("Mine", page)
+        self.assertNotIn("Gone", page)
+        # both come back: yours goes on again; Curator's label, still on the title, is still known as Curator's
+        c.SERVER.lib["Movies"] += [a_title("8b", "Mine"), a_title("9", "Gone", labels=["age-4"])]
+        c.run_once()
+        ages = c.load("ages.json", {})
+        self.assertEqual((labels_of(c, "Mine"), ages["key-Mine"].get("gone"), ages["key-Mine"]["own"]), (["age-7"], None, True))
+        self.assertEqual((ages["key-Gone"].get("gone"), ages["key-Gone"]["own"]), (None, False))
+        # a run that did not see every library forgets nothing
+        stale()
+        c.SERVER = LabelServer({"Kids Movies": [a_title("1", "Balloon Day")]})
+        c.SERVER.libraries = lambda: {n: n for n in ("Kids Movies", "TV Shows", "Kids TV")}   # no Movies: that group is skipped
+        c.run_once()
+        self.assertEqual(set(c.load("ages.json", {})), {"key-Gone", "key-Mine"})
+        self.assertNotIn("gone", c.load("ages.json", {})["key-Mine"])
 
 
 class YourLabels(unittest.TestCase):
