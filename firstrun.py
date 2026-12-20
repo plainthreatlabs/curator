@@ -54,9 +54,10 @@ LIBS = (("MOVIES_LIBRARY", "Movies (everything)"), ("KIDS_MOVIES_LIBRARY", "Kids
 ARRS = (("radarr", "Radarr", "MOVIES", "movies", 7878), ("sonarr", "Sonarr", "TV", "TV shows", 8989))
 # The advanced step. Checks that change things on the server: (setting, label, hint).
 # Each check and limit ends with what it needs to do anything (see works): the pages show and save it only there.
-CHECKS = (("MATCH_FIX", "Wrong matches", "Compares each title's match with Radarr and Sonarr and fixes the ones that differ.", "arr"),
+CHECKS = (("MATCH_FIX", "Wrong matches", ("Compares each title's match with Radarr and Sonarr. A wrong one shows another title's poster, "
+                                        "summary and rating. Preview also lists them on the Review page, with a Fix button for each."), "arr"),
           ("LOGO_CHECK", "Wrong title logos", "Replaces a title logo that is in another language or belongs to another title.", "claude"))
-CHECK_MODES = (("preview", "Preview: list them in the log, change nothing"), ("live", "Live: fix them"), ("off", "Off"))
+CHECK_MODES = (("preview", "Preview: list them, change nothing"), ("live", "Live: fix them"), ("off", "Off"))
 # Limits: (setting, label, hint, Curator's default, lowest, highest, what it needs)
 LIMITS = (
     ("MAX_CALLS_PER_RUN", "Titles sent to Claude per night, at most", "The rest wait for the next night.", 600, 1, 100000, "model"),

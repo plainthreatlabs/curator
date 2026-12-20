@@ -58,7 +58,7 @@ import updates         # the daily update check and the Updates page
 from mediaserver import http_json
 from pagekit import esc
 
-VERSION = "1.11.0"     # the release this is; the release workflow refuses a tag that doesn't match it
+VERSION = "1.12.0"     # the release this is; the release workflow refuses a tag that doesn't match it
 
 # ---------------------------------------------------------------- settings
 
@@ -491,6 +491,22 @@ def _arr_folder(path):
     return path[i:].strip("/").lower() if i >= 0 else None
 
 
+MATCHES_OPEN = "matches_open.json"   # the last check's wrong matches that need a person; each check rewrites it
+MATCHES_LEFT = "matches_left.json"   # the ones you chose to leave as they are, by match_key
+MATCH_LOG = ("when", "library", "folder", "was", "was_id", "want", "want_id", "result")   # what matches.json keeps
+
+
+def match_key(e):
+    """One wrong match, by its library, folder and both ids: a change on either side makes it a new one, so a
+    match you left as it is comes back when the server or Radarr/Sonarr changes it."""
+    return hashlib.sha256("|".join(str(e[k]) for k in ("library", "folder", "was_id", "want_id")).encode()).hexdigest()[:16]
+
+
+def match_done(result):
+    """True when a fix leaves nothing for a person to do."""
+    return result.startswith(("fixed", "split"))
+
+
 def fix_matches(lists=None):
     """Find titles the server matched to the wrong movie/show (or not matched at all) and fix them.
     Radarr/Sonarr are the reference: each folder belongs to one TMDb (movies) or TVDB (shows) id there. A
@@ -499,6 +515,8 @@ def fix_matches(lists=None):
     it as new and asks about the right title.
     On Plex, a wrong match onto a title that's already in the library merges the two into one item with two
     "versions" (files in two different Radarr/Sonarr folders). Those are split first, then each half is checked.
+    The ones left for a person (preview, over the limit, or a fix that didn't take) go to MATCHES_OPEN for the
+    Review page; a match you chose to leave as it is (MATCHES_LEFT) is skipped.
     Returns the log entries. `lists`, when given, receives each Radarr/Sonarr list read here (by name), so
     the run that called this doesn't fetch the same list again."""
     if MATCH_FIX == "off":
@@ -507,6 +525,17 @@ def fix_matches(lists=None):
     found, fixed = [], 0
     live = MATCH_FIX == "live"
     stamp = dt.datetime.now(TZ).isoformat(timespec="seconds")
+    left, still_left, checked = load(MATCHES_LEFT, {}), set(), set()
+
+    def wrong(entry):
+        """Adds one wrong match to tonight's list. False when you chose to leave it as it is."""
+        entry["key"] = match_key(entry)
+        if entry["key"] in left:
+            still_left.add(entry["key"])
+            return False
+        found.append(entry)
+        return True
+
     for g in GROUPS:
         # The ids to compare on, best first. Shows fall back to TMDb: Jellyfin has no TVDB id for some of them.
         schemes = (("tmdb", "tmdbId"),) if g["arr"] == "radarr" else (("tvdb", "tvdbId"), ("tmdb", "tmdbId"))
@@ -524,16 +553,21 @@ def fix_matches(lists=None):
         for lib in (g["main"], g["kids"]):
             if lib not in secs:
                 continue
+            checked.add(lib)
             items = list(SERVER.matched(secs[lib], g["kind"]))
             merged = [i for i in items if len(in_arr(i)) > 1]
+            split = False
             for i in merged:
                 names = " + ".join(p.rsplit("/", 1)[-1] for p in i["folders"])
-                found.append({"when": stamp, "library": lib, "folder": names, "was": f"{i['title']} ({i['year']})",
-                              "was_id": f"{schemes[0][0]}-{i['ids'].get(schemes[0][0])}", "want": "separate titles",
-                              "want_id": "split", "result": "split" if live else "preview"})
-                if live:
+                entry = {"when": stamp, "library": lib, "folder": names, "was": f"{i['title']} ({i['year']})",
+                         "was_id": f"{schemes[0][0]}-{i['ids'].get(schemes[0][0])}", "want": "separate titles",
+                         "want_id": "split", "result": "split" if live else "preview",
+                         "what": "merged", "item": i["id"], "kind": g["kind"], "arr": g["arr"],
+                         "rating": i.get("rating"), "thumb": i.get("thumb")}
+                if wrong(entry) and live:
                     SERVER.split(i["id"])
-            if merged and live:
+                    split = True
+            if split:
                 time.sleep(20)      # let the server create the split-off items, then look again
                 items = list(SERVER.matched(secs[lib], g["kind"]))
             for i in items:
@@ -547,8 +581,12 @@ def fix_matches(lists=None):
                     continue
                 entry = {"when": stamp, "library": lib, "folder": i["folders"][0].rsplit("/", 1)[-1],
                          "was": f"{i['title']} ({i['year']})", "was_id": f"{scheme}-{have}",
-                         "want": f"{a['title']} ({a.get('year')})", "want_id": f"{scheme}-{want}"}
-                found.append(entry)
+                         "want": f"{a['title']} ({a.get('year')})", "want_id": f"{scheme}-{want}",
+                         "what": "stale" if have == want else "unmatched" if not have else "wrong",
+                         "item": i["id"], "kind": g["kind"], "arr": g["arr"], "scheme": scheme, "id": want,
+                         "arr_folder": _arr_folder(i["folders"][0]), "rating": i.get("rating"), "thumb": i.get("thumb")}
+                if not wrong(entry):
+                    continue
                 if not live or fixed >= MAX_MATCH_FIXES:
                     entry["result"] = "skipped (limit reached)" if live else "preview"
                     continue
@@ -558,9 +596,73 @@ def fix_matches(lists=None):
         log(f"match: {e['library']}: '{e['folder']}' was {e['was']} [{e['was_id']}], "
             f"should be {e['want']} [{e['want_id']}]: {e['result']}")
     if found:
-        save("matches.json", (load("matches.json", []) + found)[-500:])
-    log(f"match check: {len(found)} wrong, {fixed} fixed")
+        save("matches.json", (load("matches.json", []) + [{k: e[k] for k in MATCH_LOG} for e in found])[-500:])
+    # Read again: `--matches` is a process of its own, without the run lock, so a Leave as is may have come in since.
+    now_left = load(MATCHES_LEFT, {})
+    still = {k: e for k, e in load(MATCHES_OPEN, {}).items() if e["library"] not in checked}   # not looked at tonight
+    still.update((e["key"], e) for e in found if not match_done(e["result"]))
+    save(MATCHES_OPEN, {k: e for k, e in still.items() if k not in now_left})
+    # A match left as it is that wasn't seen in a library checked tonight has been put right since: forget it.
+    if now_left:
+        save(MATCHES_LEFT, {k: e for k, e in now_left.items()
+                            if k in still_left or k not in left or e["library"] not in checked})
+    log(f"match check: {len(found)} wrong, {fixed} fixed" + (f", {len(still_left)} left as they are" if still_left else ""))
     return found
+
+
+def fix_one_match(key):
+    """Fix one wrong match from the Review page, now, whatever MATCH_FIX says: a click asks for it. Radarr/Sonarr
+    is read again first, so a folder it has given another id since the last check isn't matched to the old one.
+    Runs as a Tools job, under the run lock."""
+    e = load(MATCHES_OPEN, {}).get(key)
+    if not e:
+        log("match: not fixed: it isn't on the list any more (the last check found it right, or it was fixed)")
+        return
+    name = "Radarr" if e["arr"] == "radarr" else "Sonarr"
+    drop = True     # off the list unless the server didn't take the fix: the next check lists it again if need be
+    try:
+        if e["what"] == "merged":
+            SERVER.split(e["item"])
+            result = "split"
+        else:
+            field = "tmdbId" if e["scheme"] == "tmdb" else "tvdbId"
+            a = next((a for a in arr(e["arr"], "/movie" if e["kind"] == "movie" else "/series")
+                      if _arr_folder(a["path"]) == e["arr_folder"]), None)
+            if a is None:
+                result = f"not fixed: {name} no longer has the folder"
+            elif str(a.get(field)) != e["id"]:
+                result = f"not fixed: {name} has another id for the folder now; the next check looks again"
+            else:
+                result = SERVER.rematch(e["item"], e["kind"], e["scheme"], e["id"])
+                drop = match_done(result)
+    except urllib.error.HTTPError as err:
+        if err.code != 404:
+            raise
+        result = f"not fixed: the title is no longer in {NAME}"
+    log(f"match: {e['library']}: '{e['folder']}' was {e['was']} [{e['was_id']}], "
+        f"should be {e['want']} [{e['want_id']}]: {result} (from the Review page)")
+    done = {**{k: e[k] for k in MATCH_LOG}, "when": dt.datetime.now(TZ).isoformat(timespec="seconds"), "result": result}
+    save("matches.json", (load("matches.json", []) + [done])[-500:])
+    still = load(MATCHES_OPEN, {})
+    if drop:
+        still.pop(key, None)
+    elif key in still:
+        still[key]["result"] = result
+    save(MATCHES_OPEN, still)
+
+
+def leave_match(key, again=False):
+    """Leave as is (Radarr/Sonarr is the one that's wrong), or, with `again`, check it again. Returns the
+    title for the log, or None when the key is on neither list. The caller holds the run lock."""
+    still, left = load(MATCHES_OPEN, {}), load(MATCHES_LEFT, {})
+    src, dst = (left, still) if again else (still, left)
+    e = src.pop(key, None)
+    if not e:
+        return None
+    dst[key] = {**e, "left": dt.datetime.now(TZ).isoformat(timespec="seconds")} if not again else e
+    save(MATCHES_OPEN, still)
+    save(MATCHES_LEFT, left)
+    return e["folder"]
 
 
 # live: replace wrong title logos; preview: list them; off. Like MATCH_FIX, preview unless set.
@@ -1918,6 +2020,8 @@ def poster_bytes(name):
 def prune_posters(decisions):
     """Delete the saved posters (and the notes of ones that failed) that no title in `decisions` uses."""
     keep = {poster_file(k, d["thumb"]) for k, d in decisions.items() if d.get("thumb")}
+    keep |= {poster_file(f"match:{k}", e["thumb"]) for name in (MATCHES_OPEN, MATCHES_LEFT)
+             for k, e in load(name, {}).items() if e.get("thumb")}      # the Review page's wrong matches
     try:
         names = os.listdir(POSTERS)
     except FileNotFoundError:
@@ -2097,6 +2201,88 @@ def count_text(n, of):
             else f"All {of} titles are sorted." if of else "Every title has been sorted.")
 
 
+MATCH_KEY = re.compile(r"[0-9a-f]{16}")
+
+
+def fixed_this_week(entries=None):
+    """How many wrong matches were fixed in the last 7 days (matches.json), each counted once."""
+    since = dt.datetime.now(TZ) - dt.timedelta(days=7)
+    return len({match_key(e) for e in (load("matches.json", []) if entries is None else entries)
+                if match_done(e["result"]) and dt.datetime.fromisoformat(e["when"]) >= since})
+
+
+def match_says(e):
+    """What is wrong with a match, in words for the weekly email: '... shows as X instead of Y'."""
+    was = e["was"].removesuffix(" (None)")
+    return {"merged": f"is shown as one title, {was}", "unmatched": f"isn't matched to any title; it is {e['want']}",
+            "stale": "is matched with one of Plex's old agents"}.get(e["what"], f"shows as {was} instead of {e['want']}")
+
+
+def match_form(key, do, text, cls=""):
+    attrs = f' class="{cls}"' if cls else ""
+    return (f'<form method="post" action="match"><input type="hidden" name="key" value="{esc(key)}">'
+            f'<input type="hidden" name="do" value="{do}"><button{attrs}>{text}</button></form>')
+
+
+def match_card(key, e, left=False):
+    """A wrong match: what the folder really is (Radarr/Sonarr), what the server shows instead, with its poster
+    and rating, why it matters, and the buttons."""
+    shows = esc(e["was"].removesuffix(" (None)"))
+    rating = f'<span class="rt">{esc(e["rating"])}</span>' if e.get("rating") else ""
+    where = f' <span class="where">&middot; {esc(e["library"])}</span>'
+    if e["what"] == "merged":
+        head, fix = esc(e["folder"]), "Split"
+        sub = f"{rating}{NAME} shows these folders as one title, {shows}{where}"
+        why = "Playing it can start the other one."
+    elif e["what"] == "unmatched":
+        head, fix = esc(e["want"]), "Fix"
+        sub = f"{NAME} hasn't matched this folder to any title{where}"
+        why = f"It has no summary or rating until it's matched, so {WHO} can't judge it."
+    elif e["what"] == "stale":
+        head, fix = esc(e["want"]), "Fix"
+        sub = f"{rating}Matched with one of Plex's old agents{where}"
+        why = "The old agents no longer get new details. Fix matches it again with the current one."
+    else:
+        head, fix = esc(e["want"]), "Fix"
+        sub = f"{rating}{NAME} shows it as {shows}{where}"
+        judges = "judge" if JUDGE == "rules" else "judges"      # "the rules" are several
+        why = (f"Until it's fixed, {NAME} shows that title's poster, summary and rating, the rating limit on a "
+               f"child's account goes by that rating, and {WHO} {judges} it as that title.")
+    result = e.get("result", "")
+    if not left and result not in ("preview", "skipped (limit reached)", ""):
+        why += f" The last fix didn't take: {esc(result)}."
+    if left:
+        action = match_form(key, "again", "Check it again")
+    else:
+        action = match_form(key, "fix", fix, "primary") + match_form(key, "leave", "Leave as is")
+    return pk.card(head, sub, art=poster(f"match:{key}", e), body=f"<div>{why}</div>", action=action)
+
+
+def match_section(still, left):
+    """The Review page's Wrong matches: the ones the last check left for you, and those you left as they are."""
+    if not still and not left:
+        return ""
+    h = []
+    if still:
+        h.append(pk.section("Wrong matches", n=len(still), anchor="matches"))
+        names = "Radarr or Sonarr"
+        if MATCH_FIX == "live":
+            how = (f"Curator fixes these by itself each night, up to {MAX_MATCH_FIXES}; these are the ones left over, or "
+                   "whose fix didn't take.")
+        else:
+            how = ("The match check is on preview, so it only lists them. Fix one here, or set "
+                   + (f'<a href="/settings?step=advanced">Wrong matches</a>' if SAVED else "<code>MATCH_FIX</code>")
+                   + " to Live and Curator fixes them each night.")
+        h.append(f'<p class="why">{NAME} matched these folders to another title than {names} have. {how} '
+                 f"Leave as is when {names} is the one that's wrong.</p>")
+        h.append(pk.cards([match_card(k, e) for k, e in still.items()]))
+    if left:
+        h.append(f'<details class="week" id="matches-left"><summary>Matches left as they are <span>{len(left)}</span>'
+                 '</summary><p class="why">They come back by themselves when the server or Radarr/Sonarr changes '
+                 "the match.</p>" + pk.cards([match_card(k, e, left=True) for k, e in left.items()]) + "</details>")
+    return "".join(h)
+
+
 def render_page(problem=""):
     pending, gone = waiting_titles()
     held = [(k, d) for k, d in pending if d.get("held")]
@@ -2110,6 +2296,7 @@ def render_page(problem=""):
     learns = "" if JUDGE == "rules" else f" and teaches {WHO}"
     wasnt, isnt = ("weren't", "aren't") if JUDGE == "rules" else ("wasn't", "isn't")       # "the rules" are several
     week = sorted_rows({k for k, _ in pending})
+    still, left = (load(MATCHES_OPEN, {}), load(MATCHES_LEFT, {})) if MATCH_FIX != "off" else ({}, {})
     h = [menu("/"), tally(found)]
     if problem:
         h.append(pk.banner(esc(problem), "error"))
@@ -2118,7 +2305,7 @@ def render_page(problem=""):
         h.append('<div class="banner k-warn preview"><span><b>Preview mode.</b> Nothing moves until you go live.</span>'
                  '<a class="btn" href="/tools#live">Go live</a></div>')
     h.append(chips([("#flagged", "Flagged in Kids", len(held)), ("#undecided", "Undecided", len(unsure)),
-                    ("#week", "Sorted this week", len(week))]))
+                    ("#matches", "Wrong matches", len(still)), ("#week", "Sorted this week", len(week))]))
     if held:
         h.append(pk.section("Flagged in Kids", n=len(held), anchor="flagged"))
         h.append(f'<p class="why">In a Kids library, but {WHO} judged them not for kids. They stay until you choose.</p>')
@@ -2135,8 +2322,9 @@ def render_page(problem=""):
                      f'value="{len(rest)}"><button>Leave {what} out of Kids</button></form>'
                      "<span>One answer for the lot. Nothing moves; you confirm first.</span></div>")
         h.append(decide_cards(unsure, ((LABEL_FORCE_YES, "For kids"), (LABEL_FORCE_NO, "Not for kids")), mark_guess=True))
-    if not n:
+    if not n and not still:
         h.append(pk.empty(f"Nothing to review. When {WHO} {isnt} sure about a title, it waits here for you."))
+    h.append(match_section(still, left))
     if gone:
         h.append(f'<div class="rest"><span>You left {len(gone)} title{"s" if len(gone) != 1 else ""} out of Kids in one go. '
                  'To put one in Kids, find it by name.</span><form method="post" action="leave-out">'
@@ -3031,8 +3219,10 @@ def tool_jobs():
     jobs = {"run": ("Nightly run", "Run now", f"The whole nightly run, now. It also runs by itself every day at {RUN_AT}.",
                     _full_run)}
     if MATCH_FIX != "off":
+        n = fixed_this_week()
         jobs["matches"] = ("Match check", "Check matches", "Compares matches with Radarr and Sonarr, and " + (
-            "fixes the wrong ones." if MATCH_FIX == "live" else "in preview only lists them."), fix_matches)
+            "fixes the wrong ones." if MATCH_FIX == "live" else "in preview lists them on the Review page.")
+            + (f" Fixed {n} this week." if n else ""), fix_matches)
     if JUDGE == "claude" and LOGO_CHECK != "off" and has_claude() and MODE == "live":
         jobs["logos"] = ("Logo check", "Check logos", f"The logo check only ({LOGO_CHECK}).", _logo_check)
     if IS_PLEX:
@@ -3053,6 +3243,11 @@ def start_job(name, title=""):
         label, work = f"Trying one title ({title})", lambda: _one_title(title)
     elif name == "try":
         label, work = TRY_JOB + title, lambda: _try_title(title)
+    elif name == "match":
+        e = load(MATCHES_OPEN, {}).get(title) if MATCH_FIX != "off" else None
+        if not e:
+            return "That wrong match isn't on the list any more. The page below is up to date."
+        label, work = f"Fixing the match of {e['folder']}", lambda: fix_one_match(title)
     elif name in (jobs := tool_jobs()):
         label, work = jobs[name][1], jobs[name][3]
     else:
@@ -3060,7 +3255,7 @@ def start_job(name, title=""):
     if not _run_lock.acquire(blocking=False):
         return "Curator is busy with a run. Try again when it has finished."
     _job.update(what=label, started=time.time(), ended=0.0, error="")
-    page = "family rules page" if name == "try" else "tools page"
+    page = {"try": "family rules page", "match": "review page"}.get(name, "tools page")
 
     def do():
         try:
@@ -3336,6 +3531,8 @@ class DecideHandler(pk.PageHandler):
             return self.post_age(key, form.get("group", ""))
         if path == "/leave-out":
             return self.post_leave_out(form)
+        if path == "/match":
+            return self.post_match(form)
         if path == "/tips":
             return self.post_tips(form)
         if path == "/rules" or path.startswith("/rules/"):
@@ -3376,6 +3573,25 @@ class DecideHandler(pk.PageHandler):
         if "js=1" in self.path:
             return self.reply(status, text)
         self.reply(status, render(text), pk.HTML)
+
+    def post_match(self, form):
+        """A wrong match on the Review page: Fix (a job, as it can take a minute), Leave as is, or Check it again."""
+        key, do = form.get("key", ""), form.get("do", "")
+        if MATCH_FIX == "off" or not MATCH_KEY.fullmatch(key) or do not in ("fix", "leave", "again"):
+            return self.reply(400, "bad request")
+        if do == "fix":
+            problem = start_job("match", key)
+            return self.refused(409, problem) if problem else self.reply(303, "", headers={"Location": "/tools"})
+        if not _run_lock.acquire(timeout=5):   # the match check rewrites the same files
+            return self.refused(503, "Curator is doing its nightly run. Try again in a few minutes.")
+        try:
+            what = leave_match(key, again=do == "again")
+        finally:
+            _run_lock.release()
+        if what is None:
+            return self.refused(409, "That wrong match isn't on the list any more. The page below is up to date.")
+        log(f"review page: the match of '{what}' " + ("is checked again" if do == "again" else "is left as it is"))
+        self.reply(303, "", headers={"Location": "/#matches"})
 
     def post_leave_out(self, form):
         """The Review page's one button for a long list, and the button that takes it back. The count the
@@ -3555,9 +3771,11 @@ def new_in_kids(moves, decisions):
     return out
 
 
-def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(), ages=None, new_kids=()):
+def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(), ages=None, new_kids=(), open_matches=()):
     """The weekly email as (subject, plain text, HTML): a short summary and a link to the Review page.
-    `new_kids`: new_in_kids(), listed with their tips when a model writes them."""
+    `matches`: the week's lines from matches.json, for how many were fixed. `open_matches`: the wrong matches the
+    last check left for you (MATCHES_OPEN), each listed once. `new_kids`: new_in_kids(), listed with their tips
+    when a model writes them."""
     n_kids = sum(1 for d in recent if d["verdict"] == "kids")
     to_kids = sum(1 for mv in moves if "kids" in mv["to"].lower())   # "to" is the library name
     subject = f"{NAME} kids library: {pending} title{'s' if pending != 1 else ''} to review" if pending \
@@ -3572,14 +3790,18 @@ def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(
             f"{len(moves) - to_kids} moved out. {kids_total} titles are in the Kids libraries in total.")
     if ages:
         week += " Age groups: " + ", ".join(f"{n} in {lab}" for lab, n in age_counts(ages)) + "."
-    n_fixed = sum(1 for e in matches if e["result"].startswith("fixed"))
-    unfixed = [e for e in matches if not e["result"].startswith(("fixed", "split"))]
-    if matches:
+    n_fixed = fixed_this_week(matches)
+    if n_fixed:
         week += f" Fixed {n_fixed} wrong {NAME} match{'es' if n_fixed != 1 else ''}."
+
+    def not_fixed(e):
+        """Why it's still wrong, when a fix was tried; nothing on preview, where none was."""
+        return "" if e["result"] in ("preview", "skipped (limit reached)") else f" Curator's fix didn't take ({e['result']})."
     where = f"Review them here: {PAGE_URL}" if PAGE_URL else "Review them on Curator's Review page."
     text = [subject, "", (where if pending else "Nothing is waiting for you."), "", week, spend]
-    text += [f"{NAME} has the wrong match and Curator could not fix it: {e['library']} '{e['folder']}' shows as {e['was']}, "
-             f"should be {e['want']} ({e['result']})" for e in unfixed]
+    fix_where = f"Fix them on Curator's Review page: {PAGE_URL}" if PAGE_URL else "Fix them on Curator's Review page."
+    text += [f"Wrong {NAME} match: {e['library']} '{e['folder']}' {match_says(e)}.{not_fixed(e)}"
+             for e in open_matches] + ([fix_where] if open_matches else [])
     n_logos = sum(1 for e in logos if e["result"].startswith("fixed"))
     bad_logos = [e for e in logos if not e["result"].startswith("fixed")]
     if n_logos:
@@ -3609,10 +3831,10 @@ def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(
         if more:
             h.append(f'<p style="margin:0">And {more} more' + (f' on the <a href="{esc(tips_url)}">Parent tips page</a>.'
                                                               if tips_url else " on Curator's Parent tips page.") + "</p>")
-    for e in unfixed:
-        h.append(pk.banner(f"{NAME} shows the wrong match for {esc(e['library'])} &lsquo;{esc(e['folder'])}&rsquo;: "
-                           f"{esc(e['was'])} instead of {esc(e['want'])} ({esc(e['result'])}). "
-                           f"Fix it in {NAME} with {'Fix Match' if IS_PLEX else 'Identify'}.", "warn"))
+    for e in open_matches:
+        h.append(pk.banner(f"Wrong {NAME} match: {esc(e['library'])} &lsquo;{esc(e['folder'])}&rsquo; "
+                           f"{esc(match_says(e))}.{esc(not_fixed(e))} Fix it on Curator's "
+                           + (f'<a href="{esc(PAGE_URL)}#matches">Review page</a>.' if PAGE_URL else "Review page."), "warn"))
     for e in bad_logos:
         h.append(pk.banner(f"{esc(e['title'])} has the wrong title logo (&lsquo;{esc(e['shown'])}&rsquo;; "
                            f"{esc(e['result'])}). Pick another in {NAME} under "
@@ -3642,7 +3864,8 @@ def weekly_report(test=None):
     logos = [e for e in load("logo_fixes.json", []) if dt.datetime.fromisoformat(e["when"]) >= since]
     subject, text, html = render_report(recent, moves, kids_total, m, len(pending_decisions()), matches, logos,
                                         load("ages.json", {}) if AGE_GROUPS else None,
-                                        new_in_kids(moves, decisions) if JUDGE != "rules" else ())
+                                        new_in_kids(moves, decisions) if JUDGE != "rules" else (),
+                                        list(load(MATCHES_OPEN, {}).values()) if MATCH_FIX != "off" else ())
     pk.send_email(subject, text, html, test=test)
     log(f"weekly report sent: {subject}")
     if not test:

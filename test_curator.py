@@ -711,7 +711,7 @@ class Checks(unittest.TestCase):
               {"id": 2, "path": "/data/TV Shows/Moss and Acorn", "tvdbId": 900005, "tmdbId": 0, "title": "Moss and Acorn", "year": 2014}]
 
     def setUp(self):
-        for name in ("matches.json", "logos.json", "logo_fixes.json"):     # what an earlier test left
+        for name in ("matches.json", "matches_open.json", "matches_left.json", "logos.json", "logo_fixes.json"):   # what an earlier test left
             if os.path.exists(os.path.join(os.environ["DATA_DIR"], name)):
                 os.remove(os.path.join(os.environ["DATA_DIR"], name))
 
@@ -719,6 +719,10 @@ class Checks(unittest.TestCase):
         importlib.reload(curator)
 
     def matches(self, mode):
+        c = self.checker(mode)
+        return c, c.fix_matches()
+
+    def checker(self, mode):
         def title(i, folder, **ids):
             return {"id": i, "title": folder.rsplit("/", 1)[-1], "year": 2000, "folders": [folder], "ids": ids, "stale": False}
         c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", RADARR_URL="http://r", RADARR_KEY="k",
@@ -730,7 +734,7 @@ class Checks(unittest.TestCase):
                        title("c", "/media/Movies/Home video")],                      # not in Radarr: left alone
             "TV Shows": [title("d", "/media/TV Shows/Tiny Tractors (2018)", tmdb="900004"),   # no TVDB id: compared on TMDb
                          title("e", "/media/TV Shows/Moss and Acorn")]})                 # not matched at all
-        return c, c.fix_matches()
+        return c
 
     def test_wrong_matches_are_fixed_by_the_id_radarr_and_sonarr_have(self):
         c, found = self.matches("live")
@@ -744,6 +748,143 @@ class Checks(unittest.TestCase):
         self.assertEqual((c.SERVER.rematched, [e["result"] for e in found]), ([], ["preview", "preview"]))
         c, found = self.matches("off")
         self.assertEqual(found, [])
+
+    def test_preview_keeps_one_list_for_the_page_however_many_nights(self):
+        c = self.checker(None)
+        c.fix_matches()
+        c.fix_matches()
+        self.assertEqual(len(c.load("matches.json", [])), 4)                 # the log keeps every night
+        still = c.load(c.MATCHES_OPEN, {})
+        self.assertEqual(sorted(e["folder"] for e in still.values()), ["Moss and Acorn", "Pip (2009)"])
+        self.assertEqual({e["what"] for e in still.values()}, {"wrong", "unmatched"})
+        self.assertEqual(set(still), {c.match_key(e) for e in still.values()})
+
+    def test_a_match_left_as_it_is_is_skipped_until_either_side_changes(self):
+        c = self.checker("live")
+        c.fix_matches()
+        c.save(c.MATCHES_OPEN, {})
+        c.SERVER.rematched.clear()
+        c.SERVER.rematch = lambda *a: "matched, but Jellyfin still shows the old id after 60 s"   # the fix didn't take
+        c.fix_matches()
+        pip = next(k for k, e in c.load(c.MATCHES_OPEN, {}).items() if e["folder"] == "Pip (2009)")
+        self.assertEqual(c.leave_match(pip), "Pip (2009)")
+        self.assertNotIn(pip, c.load(c.MATCHES_OPEN, {}))
+        c.SERVER = FakeServer(matched=c.SERVER._matched)
+        found = c.fix_matches()
+        self.assertNotIn("b", [r[0] for r in c.SERVER.rematched])           # live, and still left alone
+        self.assertNotIn("Pip (2009)", [e["folder"] for e in found])
+        self.assertIn(pip, c.load(c.MATCHES_LEFT, {}))
+        self.assertIsNone(c.leave_match("0" * 16))                           # on neither list
+        # Radarr gives the folder another id: a new wrong match, fixed as any other
+        self.RADARR = [dict(a, tmdbId=900009) if a["id"] == 2 else a for a in self.RADARR]
+        c.arr = lambda name, path, *a, **k: self.RADARR if name == "radarr" else self.SONARR
+        c.fix_matches()
+        self.assertIn(("b", "movie", "tmdb", "900009"), c.SERVER.rematched)
+        self.assertNotIn(pip, c.load(c.MATCHES_LEFT, {}))                     # not seen in a library checked: forgotten
+
+    def test_a_library_not_checked_keeps_its_wrong_matches_on_the_page(self):
+        c, _ = self.matches(None)
+        c.arr_ready = lambda name: name == "radarr"                            # Sonarr away tonight
+        c.fix_matches()
+        self.assertEqual(sorted(e["folder"] for e in c.load(c.MATCHES_OPEN, {}).values()), ["Moss and Acorn", "Pip (2009)"])
+
+    def test_a_leave_as_is_clicked_during_a_check_in_another_process_holds(self):
+        c, _ = self.matches(None)
+        pip = next(k for k, e in c.load(c.MATCHES_OPEN, {}).items() if e["folder"] == "Pip (2009)")
+        listed = c.SERVER.matched
+
+        def click_meanwhile(lib, kind):           # `--matches` runs in its own process, without the run lock
+            if lib == "TV Shows":
+                c.leave_match(pip)
+            return listed(lib, kind)
+        c.SERVER.matched = click_meanwhile
+        c.fix_matches()
+        self.assertIn(pip, c.load(c.MATCHES_LEFT, {}))
+        self.assertNotIn(pip, c.load(c.MATCHES_OPEN, {}))
+
+    def test_a_full_run_keeps_the_posters_of_wrong_matches(self):
+        c = self.checker(None)
+        c.SERVER._matched["Movies"][1]["thumb"] = "/Items/b/Images/Primary?tag=1"
+        c.fix_matches()
+        key, e = next((k, e) for k, e in c.load(c.MATCHES_OPEN, {}).items() if e.get("thumb"))
+        name = c.poster_file(f"match:{key}", e["thumb"])
+        os.makedirs(c.POSTERS, exist_ok=True)
+        for n in (name, "0" * 24):
+            with open(os.path.join(c.POSTERS, n), "wb") as f:
+                f.write(b"x")
+        c.prune_posters({})
+        self.assertEqual(os.listdir(c.POSTERS), [name])
+
+    def test_check_it_again_puts_it_back(self):
+        c, _ = self.matches(None)
+        pip = next(k for k, e in c.load(c.MATCHES_OPEN, {}).items() if e["folder"] == "Pip (2009)")
+        c.leave_match(pip)
+        self.assertEqual(c.leave_match(pip, again=True), "Pip (2009)")
+        self.assertIn(pip, c.load(c.MATCHES_OPEN, {}))
+        self.assertEqual(c.load(c.MATCHES_LEFT, {}), {})
+
+    def test_fix_one_from_the_page_reads_radarr_again(self):
+        c, _ = self.matches(None)                                             # preview: listed, not fixed
+        keys = {e["folder"]: k for k, e in c.load(c.MATCHES_OPEN, {}).items()}
+        c.fix_one_match(keys["Pip (2009)"])
+        self.assertEqual(c.SERVER.rematched, [("b", "movie", "tmdb", "900002")])
+        self.assertNotIn(keys["Pip (2009)"], c.load(c.MATCHES_OPEN, {}))
+        self.assertEqual(c.load("matches.json", [])[-1]["result"], "fixed")
+        self.assertEqual(c.fixed_this_week(), 1)
+        c.fix_one_match(keys["Pip (2009)"])                                   # twice: nothing more
+        self.assertEqual(len(c.SERVER.rematched), 1)
+        # Sonarr has another id for the folder since the check: not matched to the old one, and off the list
+        self.SONARR = [dict(a, tvdbId=900099) if a["id"] == 2 else a for a in self.SONARR]
+        c.fix_one_match(keys["Moss and Acorn"])
+        self.assertEqual(len(c.SERVER.rematched), 1)
+        self.assertIn("Sonarr has another id", c.load("matches.json", [])[-1]["result"])
+        self.assertEqual(c.load(c.MATCHES_OPEN, {}), {})
+
+    def test_fix_one_that_doesnt_take_or_is_gone(self):
+        c, _ = self.matches(None)
+        keys = {e["folder"]: k for k, e in c.load(c.MATCHES_OPEN, {}).items()}
+        c.SERVER.rematch = lambda *a: "no Jellyfin entry for tmdb-900002"
+        c.fix_one_match(keys["Pip (2009)"])
+        self.assertEqual(c.load(c.MATCHES_OPEN, {})[keys["Pip (2009)"]]["result"], "no Jellyfin entry for tmdb-900002")
+        self.assertIn("The last fix didn't take", c.render_page())
+
+        def gone(*a):
+            raise c.urllib.error.HTTPError("http://j", 404, "not found", {}, None)
+        c.SERVER.rematch = gone
+        c.fix_one_match(keys["Pip (2009)"])
+        self.assertIn("no longer in Jellyfin", c.load("matches.json", [])[-1]["result"])
+        self.assertNotIn(keys["Pip (2009)"], c.load(c.MATCHES_OPEN, {}))
+
+    def test_the_page_escapes_titles_and_says_what_a_wrong_match_does(self):
+        c = self.checker(None)
+        c.SERVER._matched["Movies"][1]["title"] = "<b>Pip</b>"
+        c.SERVER._matched["Movies"][1]["rating"] = "R"
+        c.fix_matches()
+        page = c.render_page()
+        self.assertIn("Jellyfin shows it as &lt;b&gt;Pip&lt;/b&gt;", page)
+        self.assertNotIn("<b>Pip</b>", page)
+        self.assertIn('<span class="rt">R</span>', page)
+        self.assertIn("hasn't matched this folder to any title", page)
+        self.assertIn('id="matches"', page)
+        self.assertEqual(c.render_page().count('action="match"'), 4)          # Fix and Leave as is on each
+        self.assertNotIn("Nothing to review", page)
+
+    def test_the_weekly_email_lists_each_wrong_match_once(self):
+        c = self.checker(None)
+        for _ in range(3):
+            c.fix_matches()
+        week = c.load("matches.json", [])
+        still = list(c.load(c.MATCHES_OPEN, {}).values())
+        _, text, html = c.render_report([], [], 3, {"calls": 0, "usd": 0}, 0, week, open_matches=still)
+        self.assertEqual(text.count("Wrong Jellyfin match: Movies 'Pip (2009)'"), 1)
+        self.assertNotIn("Fixed 0", text)
+        self.assertNotIn("didn't take", text)                                  # preview tried no fix
+        self.assertIn("Fix them on Curator's Review page", text)
+        self.assertEqual(html.count("Wrong Jellyfin match"), 2)
+        self.assertIn("isn't matched to any title; it is Moss and Acorn (2014)", text)
+        self.assertNotIn("(None)", text + html)
+        fixed = [dict(e, result="fixed") for e in week]
+        self.assertIn("Fixed 2 wrong Jellyfin matches", c.render_report([], [], 3, {"calls": 0, "usd": 0}, 0, fixed)[1])
 
     def test_the_nightly_limit_holds(self):
         c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", RADARR_URL="http://r", RADARR_KEY="k",
@@ -761,6 +902,72 @@ class Checks(unittest.TestCase):
         lists = {}
         c.fix_matches(lists)
         self.assertIs(lists["radarr"], self.RADARR)
+
+
+class MatchButtons(unittest.TestCase):
+    """The Review page's buttons for a wrong match, over HTTP, on the library the match check tests use."""
+    RADARR, SONARR, setUp, tearDown, checker = Checks.RADARR, Checks.SONARR, Checks.setUp, Checks.tearDown, Checks.checker
+    PORT = 18131
+    AUTH = {"Authorization": "Basic " + base64.b64encode(b"curator:pw").decode()}
+
+    def serve(self, mode=None):
+        os.environ.update(PAGE_PASSWORD="pw", PAGE_USER="curator")
+        try:
+            c = self.checker(mode)
+        finally:
+            del os.environ["PAGE_PASSWORD"], os.environ["PAGE_USER"]
+        c.fix_matches()
+        server = pk.start_server(self.PORT, c.DecideHandler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return c, {e["folder"]: k for k, e in c.load(c.MATCHES_OPEN, {}).items()}
+
+    def post(self, body, **headers):
+        return ask(self.PORT, "POST", "/match", body, **{**self.AUTH, **headers})
+
+    def test_leave_as_is_and_check_again(self):
+        c, keys = self.serve()
+        pip = keys["Pip (2009)"]
+        self.assertEqual(ask(self.PORT, "POST", "/match", f"key={pip}&do=leave")[0], 401)       # no login
+        self.assertEqual(self.post(f"key={pip}&do=leave", Origin="http://other.example")[0], 403)
+        self.assertEqual(ask(self.PORT, "GET", "/match", **self.AUTH)[0], 404)                   # never on a GET
+        for bad in ("", f"key={pip}", f"key={pip}&do=delete", "key=../x&do=leave", f"key={pip.upper()}&do=fix"):
+            self.assertEqual(self.post(bad)[0], 400, bad)
+        self.assertIn(pip, c.load(c.MATCHES_OPEN, {}))
+        status, headers, _ = self.post(f"key={pip}&do=leave")
+        self.assertEqual((status, headers["Location"]), (303, "/#matches"))
+        self.assertIn(pip, c.load(c.MATCHES_LEFT, {}))
+        self.assertEqual(self.post(f"key={pip}&do=leave")[0], 409)                               # already left
+        self.assertIn("Check it again", ask(self.PORT, "GET", "/", **self.AUTH)[2])
+        self.assertEqual(self.post(f"key={pip}&do=again")[0], 303)
+        self.assertIn(pip, c.load(c.MATCHES_OPEN, {}))
+
+    def test_fix_runs_as_a_job_and_waits_for_a_run(self):
+        c, keys = self.serve()
+        pip = keys["Pip (2009)"]
+        c._run_lock.acquire()                                                # the nightly run
+        try:
+            status, _, body = self.post(f"key={pip}&do=fix")
+        finally:
+            c._run_lock.release()
+        self.assertEqual(status, 409)
+        self.assertIn("busy with a run", body)
+        self.assertEqual(c.SERVER.rematched, [])
+        status, headers, _ = self.post(f"key={pip}&do=fix")
+        self.assertEqual((status, headers["Location"]), (303, "/tools"))
+        for _ in range(50):
+            if c._job["ended"]:
+                break
+            SLEEP(0.05)
+        self.assertEqual(c.SERVER.rematched, [("b", "movie", "tmdb", "900002")])
+        self.assertNotIn(pip, c.load(c.MATCHES_OPEN, {}))
+        self.assertEqual(self.post(f"key={pip}&do=fix")[0], 409)                                 # not on the list now
+
+    def test_off_means_no_section_and_no_buttons(self):
+        c, keys = self.serve()
+        c.MATCH_FIX = "off"
+        self.assertNotIn('id="matches"', ask(self.PORT, "GET", "/", **self.AUTH)[2])
+        self.assertEqual(self.post(f"key={keys['Pip (2009)']}&do=fix")[0], 400)
 
 
 class MostWatched(unittest.TestCase):

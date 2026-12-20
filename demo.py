@@ -243,7 +243,7 @@ def demo_poster(thumb):
     import io
     import textwrap
     from PIL import Image, ImageDraw, ImageFont
-    titles = {d["thumb"]: d["title"] for d in DECISIONS.values()}
+    titles = {d["thumb"]: d["title"] for d in DECISIONS.values()} | {e["thumb"]: e["was"] for e in WRONG if e["thumb"]}
     i = int(re.search(r"\d+", thumb).group()) - 9000
     top, bottom = POSTER_COLOURS[i % len(POSTER_COLOURS)]
     img = Image.new("RGB", (240, 360))
@@ -297,6 +297,21 @@ def pretend(what):
 # The Tools page: every button answers, none of them reaches a server, and nothing restarts.
 curator.run_once = pretend("a run would start here")
 curator.fix_matches = pretend("the match check would run here")
+curator.fix_one_match = pretend("this match would be fixed here")
+# The Review page's Wrong matches: a kids film the server took for a grown-up one of the same name, and a show it
+# hasn't matched at all. One more was left as it is.
+WRONG = [{"library": "Kids Movies", "folder": "The Lantern Fox (2019)", "was": "The Lantern Fox (1986)", "was_id": "tmdb-990001",
+          "want": "The Lantern Fox (2019)", "want_id": "tmdb-990002", "what": "wrong", "rating": "R", "thumb": "/library/metadata/9901/thumb"},
+         {"library": "Kids TV", "folder": "Moss and Acorn", "was": "Moss and Acorn (None)", "was_id": "tvdb-None",
+          "want": "Moss and Acorn (2021)", "want_id": "tvdb-990003", "what": "unmatched", "rating": None, "thumb": None},
+         {"library": "Movies", "folder": "The Clockmaker's Tide (2011)", "was": "The Clockmaker's Tide (1972)", "was_id": "tmdb-990004",
+          "want": "The Clockmaker's Tide (2011)", "want_id": "tmdb-990005", "what": "wrong", "rating": "PG",
+          "thumb": "/library/metadata/9902/thumb"}]
+for _e in WRONG:
+    _e.update(when="2026-01-11T02:15:04+00:00", result="preview", item="1", kind="movie", arr="radarr", scheme="tmdb",
+              id=_e["want_id"].split("-")[1], arr_folder=_e["folder"].lower())
+write(curator.MATCHES_OPEN, {curator.match_key(e): e for e in WRONG[:2]})
+write(curator.MATCHES_LEFT, {curator.match_key(e): e for e in WRONG[2:]})
 curator.sweep_kids_leaks = lambda: []
 curator._restart_soon = lambda why: (curator.log(f"demo: {why}; the demo does not restart"), curator._run_lock.release())
 # A made-up night, like the log below, and what it found for the tally on the Review page.
@@ -305,7 +320,7 @@ write("status.json", {"last_success": 1768097800, "last_run_ok": 1,
                                 "stuck": 0}})
 curator.LOG_LINES.extend(f"2026-01-11 {line}" for line in (
     "02:15:00 run start, mode=live, moves=preview, judge=claude, model=claude-haiku-5-5",
-    "02:15:04 match check (preview): 1 title has a different match in Plex than in Radarr",
+    "02:15:04 match check: 2 wrong, 0 fixed, 1 left as they are",
     "02:15:21 Movies: 412 titles, 9 new",
     "02:15:38 TV Shows: 96 titles, 2 new",
     "02:15:39 would move to Kids Movies: Pip and the Paper Boat (2020)",
@@ -344,7 +359,7 @@ def email():
              {"to": "Kids Movies", "title": "The Great Marble Race (2023)"}, {"to": "Movies", "title": "Ledger of Smoke (2017)"}]
     new_kids = curator.new_in_kids(moves, DECISIONS) if not RULES else ()
     html = curator.render_report(recent, moves, 214, {"calls": 37, "usd": 0.06}, len(curator.pending_decisions()),
-                                 new_kids=new_kids)[2]
+                                 new_kids=new_kids, open_matches=WRONG[:2])[2]
     # a made-up day in place of today, so a picture of this page changes only when the page does
     return re.sub(r"the week to \w+ \d+ \w+", "the week to Sunday 11 January", html, count=1)
 

@@ -11,7 +11,7 @@ following rules you write in plain language; see [Who decides](#who-decides).
 It starts in preview: it lists what it would do and changes nothing on your server until you switch it to
 live. With Claude it stops at a monthly budget you set (US$1 unless you change it).
 
-<img src="docs/images/decide.png" width="520" alt="Curator's Review page: 7 titles need you, the rest of 508 are sorted. Two flagged in the Kids library, each with its poster, rating, genres, the reason, Keep in Kids and Take out, then five undecided ones, each with For kids and Not for kids">
+<img src="docs/images/decide.png" width="520" alt="Curator's Review page: 7 titles need you, the rest of 508 are sorted. Two flagged in the Kids library, each with its poster, rating, genres, the reason, Keep in Kids and Take out, then five undecided ones, each with For kids and Not for kids, and two wrong matches with Fix and Leave as is">
 
 It is a small Python program in one container. It is not affiliated with Plex, Jellyfin, Emby, Anthropic,
 Radarr, Sonarr or Tautulli.
@@ -33,6 +33,7 @@ sorting each title.
 | Knowing what's in a title before you press play | Nothing: a folder only says yes or no | With Claude or a model, a short [parent tip](docs/features.md#parent-tips) for each kids title with a scary or sad moment, such as *"A bright animated pirate adventure with songs and slapstick sword fights. A loud, dark storm at sea comes about an hour in, so a little one may want you close for that part."* All of them are on one page to read before movie night, where you can change one or drop it, and they can go at the top of each title's summary |
 | Rules of your own (nothing with a pet dying, anime only when it is made for children) | In your head, one title at a time; whoever else adds a title has to know them | Written once on the [Family rules](#family-rules) page in plain sentences. Every new title is judged by them, you can try them on one title, and the page lists what they caught that the rating missed |
 | Children of different ages | A library per age, with a folder to pick for every new title, or tags added by hand for the youngest, which gets harder as the library grows | [Age groups](#age-groups): each child's account gets its own list from the one Kids library, labelled by Curator. Nothing moves, and a title in the wrong group is one choice on its page (Plex needs Plex Pass; with the Simple rules the age comes from the rating) |
+| A folder your server matched to the wrong film | Found when someone notices: the kids' home screen shows the other film's poster and summary, and a rating limit goes by its rating | The [match check](docs/features.md#match-check) compares each folder with Radarr/Sonarr and lists the wrong ones on the Review page, with **Fix** on each; on live it fixes them each night. It needs no AI and works with your folders as they are |
 | Plex putting kids titles back in the main library | Found when someone notices | The leak sweep takes them out again (Plex only) |
 
 The free Simple rules go by the rating and the genre, like the servers' own limits, and send the titles in
@@ -40,7 +41,9 @@ between to you. Judging what happens in a title takes Claude (within a monthly c
 or a model of your own; see [Who decides](#who-decides).
 
 **You may not need it** if you add every title yourself, pick the Kids folder in Radarr or Sonarr as you go,
-and your children are close in age. That works, and Curator adds little.
+and your children are close in age. That works, and Curator adds little. The match check is the part still
+worth having then: it catches a wrong match in the folders you already keep, with the rest of Curator left
+on preview.
 
 ## Look before you install
 
@@ -80,7 +83,7 @@ sweep repairs a fault only Plex has, so the other two don't need it.
 Every night, in this order (step 5 is Plex only):
 
 1. **Fixes wrong matches.** A title your server matched to a different movie or show than Radarr/Sonarr
-   have for that folder is re-matched. On Plex, titles it merged by mistake are split first.
+   have for that folder is re-matched (on preview, listed on the Review page with a **Fix** button). On Plex, titles it merged by mistake are split first.
 2. **Decides kids or not-kids** for each new or changed title. Titles with an adult rating (PG-13, R, TV-MA
    and so on) are not-kids without asking. Everything else goes to Claude once; the answer is kept and only
    asked again if the title's facts change.
@@ -433,6 +436,9 @@ and moves it straight away (when `MOVES` is live).
   that is guessed not for kids and sits in a main library. It asks you to confirm first. Nothing moves and
   nothing is written to your server: Curator stops asking about those titles, until one is judged again.
   **Ask me about them again** brings them back.
+- **Wrong matches**, with Radarr or Sonarr: folders your server matched to another title, each with the
+  poster and rating the server shows now, **Fix** and **Leave as is**
+  ([Match check](docs/features.md#match-check)).
 - **Sorted automatically this week** unfolds the calls Curator was sure of, each with its reason, so
   you can check its work without reading the log. A title's name there opens **Library**, where a
   button overrules it.

@@ -119,7 +119,7 @@ The values already there suit most libraries; press **Continue** or **Skip this 
 is on this step. A setting that would do nothing in your setup isn't shown:
 
 - **Wrong matches** and **Wrong title logos**: each is Preview, Live or Off. Preview lists what Curator would
-  fix in its log and fixes nothing. Leave both on Preview for now; [Going live](going-live.md) says when to
+  fix in its log and fixes nothing; the wrong matches are also on the Review page, where **Fix** fixes one. Leave both on Preview for now; [Going live](going-live.md) says when to
   change them. The match check is shown only with Radarr or Sonarr, and the logo check only with Claude.
 - **Age group labels**: only shown if you entered age groups on the Options step. It starts on Preview, which lists
   the groups on Curator's Age groups page and labels nothing.

@@ -3,6 +3,41 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.12.0
+
+The match check shows what it found on the Review page, with a button to fix each wrong match. Upgrading is
+recommended if you use Radarr or Sonarr; nothing needs to be done by hand, and your settings are kept.
+
+**Added**
+- **Wrong matches** on the Review page: each folder your media server matched to another title than Radarr or
+  Sonarr have, with the poster and rating the server shows now and why it matters. Until now these were only
+  in the log.
+- **Fix** re-matches one title now, also while the match check is on preview. It runs like a Tools button:
+  the Tools page shows how it went, and during a nightly run it asks you to try again later. Radarr or Sonarr is asked
+  again first, so a folder given another id since the check is not matched to the old one.
+- **Leave as is**, for when Radarr or Sonarr is the one that's wrong: the nightly check leaves that title
+  alone until either side changes its match. **Matches left as they are**, folded below, has **Check it
+  again** for each.
+- The Tools page's **Match check** says how many were fixed this week.
+
+**Changed**
+- The weekly email lists each match that is still wrong once, with a link to the Review page. Before, on
+  preview, one wrong match could be listed up to seven times as one Curator "could not fix", and the email
+  said "Fixed 0" when nothing had been tried.
+- The match check reads each title's rating and poster with its match (no extra call on Plex or Jellyfin;
+  Emby is asked for the rating in the same request).
+
+**Tests**
+- Unit tests for the page's list staying one list however many nights run, Leave as is skipped by the live
+  check and back when an id changes, Check it again, Fix reading Radarr or Sonarr again, a fix that doesn't
+  take, a title that is gone, a title name with HTML in it, the buttons without a login, from another site,
+  with a bad key or while a run is going, the match check switched off, and the weekly email listing each
+  match once. The demo shows the new list.
+
+**Docs**
+- The match check guide says why a wrong match matters with Kids folders of your own, and how to use the
+  new buttons; the README's "Already have a Kids library?" table has a row for it. New picture of the list.
+
 ## 1.11.0
 
 A new look for every page: a dark theme with title posters, a menu bar along the top, and much less text.

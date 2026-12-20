@@ -198,12 +198,13 @@ class PlexChecks(unittest.TestCase):
     def test_what_the_match_check_reads(self):
         p = ms.Plex("http://p", "t")
         movie = {"ratingKey": "1", "guid": "plex://movie/a", "title": "Balloon Day", "year": 2014, "Guid": [{"id": "tmdb://900001"}],
+                 "contentRating": "G", "thumb": "/library/metadata/1/thumb/5",
                  "Media": [{"Part": [{"file": "/m/Movies/Balloon Day (2014)/a.mkv"}, {"file": "/m/Movies/Balloon Day (2014)/b.mkv"}]},
                            {"Part": [{"file": "/m/Movies/Harbour Street (2003)/c.mkv"}]}]}       # two folders: Plex merged two films
         p.call = Fake({("GET", "/library/sections/3/all"): {"Metadata": [movie]}})
         self.assertEqual(list(p.matched("3", "movie")), [
             {"id": "1", "title": "Balloon Day", "year": 2014, "folders": ["/m/Movies/Balloon Day (2014)", "/m/Movies/Harbour Street (2003)"],
-             "ids": {"tmdb": "900001"}, "stale": False}])
+             "ids": {"tmdb": "900001"}, "stale": False, "rating": "G", "thumb": "/library/metadata/1/thumb/5"}])
         show = {"ratingKey": "2", "guid": "com.plexapp.agents.thetvdb://1", "title": "Tiny Tractors"}
         p.call = Fake({("GET", "/library/sections/4/all"): {"Metadata": [show]},
                        ("GET", "/library/metadata/2"): {"Metadata": [{"Location": [{"path": "/m/TV Shows/Tiny Tractors"}]}]}})
@@ -229,12 +230,13 @@ class JellyfinChecks(unittest.TestCase):
         j = ms.Jellyfin("http://j", "k")
         j.call = Fake({("GET", "/Items"): {"TotalRecordCount": 2, "Items": [
             {"Id": "a", "Name": "Balloon Day", "ProductionYear": 2014, "Path": "/media/Movies/Balloon Day (2014)/Balloon Day.mkv",
-             "ProviderIds": {"Tmdb": "900001", "Imdb": ""}},
+             "ProviderIds": {"Tmdb": "900001", "Imdb": ""}, "OfficialRating": "PG", "ImageTags": {"Primary": "t 1"}},
             {"Id": "b", "Name": "Home video"}]}})
         self.assertEqual(list(j.matched("lib", "movie")), [
-            {"id": "a", "title": "Balloon Day", "year": 2014, "folders": ["/media/Movies/Balloon Day (2014)"], "ids": {"tmdb": "900001"}, "stale": False},
-            {"id": "b", "title": "Home video", "year": None, "folders": [], "ids": {}, "stale": False}])
-        self.assertEqual(j.call.sent[0][3]["Fields"], "Path,ProviderIds,ProductionYear")
+            {"id": "a", "title": "Balloon Day", "year": 2014, "folders": ["/media/Movies/Balloon Day (2014)"], "ids": {"tmdb": "900001"},
+             "stale": False, "rating": "PG", "thumb": "/Items/a/Images/Primary?tag=t+1"},
+            {"id": "b", "title": "Home video", "year": None, "folders": [], "ids": {}, "stale": False, "rating": None, "thumb": None}])
+        self.assertEqual(j.call.sent[0][3]["Fields"], "Path,ProviderIds,ProductionYear,OfficialRating")   # Emby: only when asked
         j.call = Fake({("GET", "/Items"): {"Items": [{"Id": "c", "Name": "Tiny Tractors", "Path": "/media/TV Shows/Tiny Tractors (2018)"}]}})
         shows = list(j.matched("lib", "tv"))
         self.assertEqual([s["folders"] for s in shows], [["/media/TV Shows/Tiny Tractors (2018)"]])   # a show's path is its folder

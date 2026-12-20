@@ -98,6 +98,22 @@ class Demo(unittest.TestCase):
         self.assertFalse(demo.curator._run_lock.locked())
         self.assertIn("Step 6", post("/setup/claude", judge="rules", middle="kids"))     # on to Options
 
+    def test_wrong_matches_show_and_their_buttons_stay_in_the_demo(self):
+        page = get("/")
+        for part in ("Wrong matches", "Plex shows it as The Lantern Fox (1986)", "hasn't matched this folder",
+                     "Matches left as they are", "Check it again", 'href="#matches"'):
+            self.assertIn(part, page)
+        self.assertIn("Wrong Plex match: Kids Movies", get("/email"))
+        key = next(iter(demo.curator.load(demo.curator.MATCHES_OPEN, {})))
+        self.assertIn("Matches left as they are <span>2</span>", post("/match", key=key, do="leave"))
+        self.assertIn("Wrong matches", post("/match", key=key, do="again"))
+        post("/match", key=key, do="fix")
+        for _ in range(40):
+            if demo.curator._job["ended"]:
+                break
+            time.sleep(0.05)
+        self.assertIn("demo: this match would be fixed here", get("/tools"))
+
     def test_your_rules_page_saves_and_tries_inside_the_demo(self):
         page = get("/rules")
         for part in ("Saved on this page", "judge a G or PG from before 1985", "Children: ages 4 and 7",

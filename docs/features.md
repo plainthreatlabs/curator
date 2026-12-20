@@ -117,6 +117,9 @@ Each card has what you need to answer: the poster, the rating, the genres, Curat
 tip if there is one. With [age groups](#age-groups) on, a kids guess also says which group it would go in.
 A title judged before version 1.7 shows its rating and genres after the next nightly run.
 
+**Wrong matches**, with Radarr or Sonarr, lists the folders your server matched to another title, each with
+**Fix** and **Leave as is**; see [Match check](#match-check). They don't count as titles that need you.
+
 **Sorted automatically this week** unfolds at the bottom of the list: the titles it was sure of in
 the last 7 days (the newest 50), each with its call and its reason. Read it when you want to check Curator's
 work. Disagree with one? Click its name, then label it yourself.
@@ -277,17 +280,38 @@ A different set of kids titles for each child. It has its own guide: [Age groups
 each title with what Radarr and Sonarr have for the same folder and re-matches the ones that differ. On
 Plex, titles it merged into one by mistake are split first.
 
-**Needs.** Radarr for movies, Sonarr for shows. It does not need Claude.
+**Why it matters, even with Kids folders of your own.** The server takes a title's poster, summary and rating
+from its match, not from the folder. A kids film matched to a grown-up film of the same name shows that
+film's poster and summary on the kids' home screen, and a rating limit on a child's account goes by that
+film's rating. Curator also judges a title by its match, so a wrong match means it judged another film; it
+runs this check first for that reason. A folder of your own doesn't catch any of this.
+
+**Needs.** Radarr for movies, Sonarr for shows. It does not need Claude, and it works with your folders as
+they are, also while the rest of Curator stays on preview.
+
+**See it.** The wrong matches are on the [Review page](#the-review-page) under **Wrong matches**, each with
+the poster and rating the server shows now:
+
+- **Fix** re-matches that one title now, also on preview. It runs like a Tools button, so the Tools page
+  shows how it went.
+- **Leave as is** is for when Radarr or Sonarr is the one that's wrong. The nightly check then leaves that
+  title alone, until either side changes its match. **Matches left as they are**, folded below the list,
+  has **Check it again** for each.
+
+<img src="images/matches.png" width="560" alt="The Review page's Wrong matches: a kids film Plex shows as a 1986 film rated R, and a show Plex hasn't matched, each with Fix and Leave as is; one match left as it is, folded below">
 
 **Turn it on.** **Wrong matches** on the **Advanced** step of the Settings page, or `MATCH_FIX`: `preview`
-lists the wrong matches, `live` fixes them, `off` skips the check. It does not wait for `MODE`.
+lists the wrong matches (log and Review page), `live` also fixes them each night, `off` skips the check. It
+does not wait for `MODE`.
 
 **Check it worked.** The log has one line per wrong match, starting `match:`, and a total: `match check: 3
 wrong, 3 fixed`. On preview each line ends in `preview`. The list is also kept in `matches.json` in the
-data folder. To run only this check now, use `--matches` ([Running a command](#running-a-command)).
+data folder; what the Review page shows is in `matches_open.json`, and the ones you left as they are in
+`matches_left.json`. To run only this check now, use `--matches` ([Running a command](#running-a-command)).
 
-**Limits.** At most 10 fixes a night (`MAX_MATCH_FIXES_PER_RUN`). A match Curator could not fix is listed
-in the weekly email.
+**Limits.** At most 10 fixes a night (`MAX_MATCH_FIXES_PER_RUN`); a **Fix** on the page doesn't count
+towards it. The weekly email lists each match still wrong once, and how many were fixed that week. The
+Tools page's **Match check** says how many were fixed this week too.
 
 ## Logo check
 

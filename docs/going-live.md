@@ -11,7 +11,7 @@ There are five. Each one covers one kind of change, and each can be on preview w
 |---|---|---|---|
 | `MODE` | Nothing is sent to Claude or your model. No label, parent tip or collection is written. | Titles are judged and labelled `ai-kids` / `ai-not-kids` on the server. | With Claude or a model, `preview.jsonl` in the data folder holds exactly what would be sent, and the log says how many titles. With Simple nothing is sent and there is no such file: the log shows each call. |
 | `MOVES` | Nothing is moved. | Titles move between the main and kids folders through Radarr and Sonarr. | The log has a line `would move to Kids Movies: Title` for each one. |
-| `MATCH_FIX` | Wrong matches are listed, not fixed. | Wrong matches are fixed. | Log lines starting `match:`, and `matches.json` in the data folder. |
+| `MATCH_FIX` | Wrong matches are listed, not fixed, unless you press **Fix** on one. | Wrong matches are fixed each night. | **Wrong matches** on the Review page, log lines starting `match:`, and `matches.json` in the data folder. |
 | `LOGO_CHECK` | Wrong title logos are listed, not replaced. | Wrong logos are replaced. | The log, and `logo_fixes.json` in the data folder. |
 | `AGE_LABELS` | Age groups are worked out, no label is written. | Each kids title gets its `age-` label. | Curator's **Age groups** page. |
 
@@ -106,7 +106,7 @@ run looked at. Titles it was unsure about wait there with two buttons each, and 
 Kids library that it thinks aren't for kids: it leaves those where they are until you choose. If the list
 is long, as with the Simple rules, see [A long list](features.md#the-review-page).
 
-<img src="images/decide.png" width="560" alt="The Review page: 7 titles need you. Two flagged in the Kids library, then five undecided ones, each with its poster, rating, genres and the reason">
+<img src="images/decide.png" width="560" alt="The Review page: 7 titles need you. Two flagged in the Kids library, then five undecided ones, each with its poster, rating, genres and the reason, then two wrong matches">
 
 If you set up the [weekly email](features.md#the-weekly-email), it tells you when something is waiting:
 

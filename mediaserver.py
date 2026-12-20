@@ -195,7 +195,8 @@ class Plex:
 
     def matched(self, lib, kind):
         """Every title of one library, as the match check needs it: its folders (several when Plex merged titles),
-        the ids it is matched to, and `stale` when the match is not from Plex's current agents."""
+        the ids it is matched to, `stale` when the match is not from Plex's current agents, and the rating and
+        poster it shows now (for the Review page's card of a wrong match)."""
         for i in self.call(f"/library/sections/{lib}/all", includeGuids=1).get("Metadata") or []:
             if kind == "movie":
                 paths = [p.get("file", "").rsplit("/", 1)[0] for m in i.get("Media") or [] for p in m.get("Part") or []]
@@ -204,7 +205,8 @@ class Plex:
                 paths = [loc.get("path", "") for loc in full.get("Location") or []]
             yield {"id": i["ratingKey"], "title": i.get("title"), "year": i.get("year"),
                    "folders": list(dict.fromkeys(paths)), "ids": self.title(i)["ids"],
-                   "stale": not (i.get("guid") or "").startswith("plex://")}
+                   "stale": not (i.get("guid") or "").startswith("plex://"),
+                   "rating": i.get("contentRating"), "thumb": i.get("thumb")}
 
     def split(self, item_id):
         """Undo a merge: each file of the item becomes its own title again."""
@@ -380,9 +382,10 @@ class Jellyfin:
         return {k.lower(): str(v) for k, v in (it.get("ProviderIds") or {}).items() if v}
 
     def matched(self, lib, kind):
-        """Every title of one library, as the match check needs it: its folder and the ids it is matched to.
-        A title is one folder here; files in two folders are never merged into one title as on Plex."""
-        fields, seen = "Path,ProviderIds,ProductionYear", set()
+        """Every title of one library, as the match check needs it: its folder, the ids it is matched to, and the
+        rating and poster it shows now. A title is one folder here; files in two folders are never merged into one
+        title as on Plex."""
+        fields, seen = "Path,ProviderIds,ProductionYear,OfficialRating", set()
         listed = [self._items(lib, kind, fields)]
         if kind == "tv":
             # Jellyfin's full listing shows only one of two shows that carry the same ids, so a show wrongly
@@ -394,8 +397,11 @@ class Jellyfin:
             seen.add(it["Id"])
             path = it.get("Path") or ""
             folder = path.rsplit("/", 1)[0] if kind == "movie" else path   # a movie's path is its file
+            tag = (it.get("ImageTags") or {}).get("Primary")
             yield {"id": it["Id"], "title": it.get("Name"), "year": it.get("ProductionYear"),
-                   "folders": [folder] if folder else [], "ids": self._ids(it), "stale": False}
+                   "folders": [folder] if folder else [], "ids": self._ids(it), "stale": False,
+                   "rating": it.get("OfficialRating"),
+                   "thumb": f"/Items/{it['Id']}/Images/Primary?" + urllib.parse.urlencode({"tag": tag}) if tag else None}
 
     def rematch(self, item_id, kind, scheme, want):
         """Identify: search by the id, then apply the hit that carries it (and only that one). Returns the result
