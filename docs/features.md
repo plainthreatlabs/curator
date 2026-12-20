@@ -162,36 +162,61 @@ the rules go through them again at the next run.
 
 ## Your family's rules
 
-**What it does.** A text file, `policy.txt`, says in plain language what counts as a kids title in your
-house. It becomes part of the question put to Claude or your model. Without the file, Curator uses a
-built-in rule: a kids title is one made for children, or for the whole family to watch together (the
-same text as `policy.example.txt`). The file is only used with Claude or a model; Simple (`JUDGE=rules`)
-ignores it.
+**What it does.** The **Your rules** page holds, in plain sentences, what counts as a kids title in your
+house. The text becomes part of the question put to Claude or your model with every title. It starts from
+a built-in rule: a kids title is one made for children, or for the whole family to watch together.
 
-**Set it up.**
+<img src="images/rules.png" width="560" alt="The Your rules page: the family's rules in a text box with ready-made lines under it, a try on one title, 8 titles judged before the rules last changed, and the titles the rules judged against their rating">
 
-1. Get [`policy.example.txt`](../policy.example.txt) and save it as `policy.txt`.
-2. Edit it: say what is in, what is out, and name a few titles you count each way.
-3. Put it where Curator reads it:
-   - **Docker Desktop and Linux:** in a folder named `config` beside `compose.yaml`.
-   - **Unraid:** `/mnt/user/appdata/curator/config/policy.txt`.
-   - **NAS:** the Compose file in the NAS guide has no `config` folder; that guide's last section says how
-     to add one.
-4. Restart Curator: press **Restart** on the Tools page (or `docker compose restart curator`, or restart
-   the container in your app). The rules are
-   read when it starts.
+**Needs.** Claude or a model; a free AI service is enough. With Simple (`JUDGE=rules`) the page shows the
+ratings and genres that decide instead, and says how to switch.
 
-Also tell it how old the children are: **Children** on the **Who decides** step of the Settings page, or
-`AUDIENCE` (for example `ages 3 and 6`).
+<img src="images/rules-simple.png" width="560" alt="The Your rules page with the Simple rules: the kids ratings, the kids genres and what happens to the titles in between, then what rules in your own words would add">
 
-**Check it worked.** With Claude or a model, the log says `family rules: from /config/policy.txt` at
-start. If it says `built-in default`, the file is not where Curator looks. If the file is there but can't
-be read, Curator stops at start and says why. With Simple there is no such line, because the file isn't
-used.
+**Write them.**
 
-**New rules apply to new titles.** Titles already judged keep their answer. To have every title judged
-again, stop Curator, delete `decisions.json` from the data folder and start it. With Claude that costs one
-call per title again, within your budget and nightly limit.
+1. Open **Your rules** in the menu.
+2. Change the text: say what is in, what is out, and name a few titles you count each way. The buttons
+   under the box add a ready-made line (older films, scary villains, a death in the story, anime and more),
+   which you then change to fit.
+3. Press **Save**. The rules are used from the next run on; nothing restarts.
+
+The rules can be 4,000 characters long, because they are sent with every title. Also tell Curator how old
+the children are: **Children** on the **Who decides** step of the Settings page, or `AUDIENCE` (for example
+`ages 3 and 6`).
+
+**Try them on one title.** Once Curator is live, type a title or part of its name under the box and press
+**Try it**. Claude or your model judges that one title by your saved rules, and the page shows the answer
+with its reason, beside the answer the title had before. This is the title's answer from then on: it is
+labelled, and moved if moves are on. A try costs one call. In preview nothing is sent, so there is no try
+yet.
+
+**Titles already judged.** New rules apply to titles judged from then on. The page counts the titles that
+were judged before your rules last changed, and **Judge them again with these rules** has them looked at
+again in the next runs:
+
+- The count and what it costs are shown before you press. With a free model it costs nothing.
+- It takes at most half of the nightly limit (`MAX_CALLS_PER_RUN`) and leaves the last tenth of the monthly
+  budget alone, so new titles are always judged first. A big library takes a few nights.
+- Titles you labelled yourself are skipped: your label stands whatever the rules say.
+- A title in a Kids library that the new rules doubt stays there and waits for you on the decide page.
+- **Changed by your new rules** lists every title whose answer changed. **Stop** ends it; titles already
+  judged again keep their new answer. Pressing the button after a later change starts the list afresh.
+
+**What your rules caught.** Two lists, with the reason for each title: the ones with a kids rating that
+were kept out, and the ones without a kids rating that were let in. A Kids folder filled by rating, or a
+rating limit on the server, gets these wrong. The kids ratings are the ones in `RULES_KIDS_RATINGS`.
+Titles you labelled yourself aren't listed: where those are is your decision, not the rules'.
+
+**Check it worked.** After **Save** the log says `your rules page: rules saved`, and at the start it says
+`family rules: from the Your rules page`. If it says `built-in default`, no rules of your own are in use.
+With Simple there is no such line, because rules in words aren't used.
+
+**A rules file instead.** For a Curator managed from files: put a text file at `/config/policy.txt` (the
+`config` folder beside `compose.yaml`; on Unraid `/mnt/user/appdata/curator/config`), or name another path
+with `POLICY_FILE`. [`policy.example.txt`](../policy.example.txt) is a start. Curator reads the file at every
+run, so an edit needs no restart. Rules saved on the page win over the file; **Go back to the file** under
+the box undoes that. If a rules file is there but can't be read, Curator stops and says why.
 
 ## Parent tips
 
@@ -369,7 +394,7 @@ To type a command instead, where you type it depends on your install:
 | In place of `--once` | What it does |
 |---|---|
 | `--once` | the whole nightly run, now |
-| `--only "Title"` | judges one title (the exact title), to try your rules on it. With `MODE` on live it also writes that title's parent tip, even when parent tips are off |
+| `--only "Title"` | judges one title again (the exact title), as **Try it** on the Your rules page does. With `MODE` on live it also writes that title's parent tip, even when parent tips are off |
 | `--matches` | the match check only |
 | `--logos` | the logo check only |
 | `--sweep` | the leak sweep only (Plex) |

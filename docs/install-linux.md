@@ -54,16 +54,9 @@ model, `data/preview.jsonl` holds exactly what would be sent; with Simple there 
 
 ## Your family's rules
 
-Curator starts with built-in rules. To write your own:
-
-```sh
-curl -fsSLo config/policy.txt https://raw.githubusercontent.com/plainthreatlabs/curator/main/policy.example.txt
-```
-
-Edit `config/policy.txt`, then run `docker compose restart curator`. See
+Curator starts with built-in rules. With Claude or a model, write your own on Curator's **Your rules**
+page: no file is needed, and a change needs no restart. See
 [Your family's rules](features.md#your-familys-rules).
-
-The rules file is only used with Claude or a model; Simple (the rules on the setup page) ignores it.
 
 ## One command, no Compose file
 

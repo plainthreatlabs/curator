@@ -60,9 +60,9 @@ it. Your answers and decisions are kept.
 
 ## Where things are kept
 
-Curator's answers and decisions are in `/mnt/user/appdata/curator/data`. Your family's rules go in
-`/mnt/user/appdata/curator/config/policy.txt` (optional; see [Your rules](../README.md#your-rules)). The
-rules file is only used with Claude or a model; Simple ignores it.
+Curator's answers and decisions are in `/mnt/user/appdata/curator/data`, with the rules you write on its
+**Your rules** page (see [Your rules](../README.md#your-rules)). `/mnt/user/appdata/curator/config` is for
+files of your own that Curator only reads: a rules file from before 1.8, or a certificate file.
 
 If the setup page says the data folder isn't writable, run this in the Unraid terminal and reload the page:
 

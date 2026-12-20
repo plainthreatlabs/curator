@@ -105,18 +105,9 @@ When that looks right, go on to [Going live](going-live.md), then [Using each fe
 
 ## Your family's rules
 
-Curator starts with built-in rules. To write your own, download the example
-([`policy.example.txt`](../policy.example.txt)) as `policy.txt` into the `config` folder beside
-`compose.yaml` (Docker made that folder at the first start). In the `curator` folder, on Windows:
-
-```
-curl.exe -fsSLo config/policy.txt https://raw.githubusercontent.com/plainthreatlabs/curator/main/policy.example.txt
-```
-
-On a Mac, the same without `.exe`. Edit it, and run `docker compose restart curator`. See
+Curator starts with built-in rules. With Claude or a model, write your own on Curator's **Your rules**
+page: no file is needed, and a change needs no restart. See
 [Your family's rules](features.md#your-familys-rules).
-
-The rules file is only used with Claude or a model; Simple (the rules on the setup page) ignores it.
 
 ## Updating
 

@@ -18,7 +18,7 @@ services:
       # MOVES: live                    # (docs/going-live.md). They win over .env, but not over Tools > Going live
     volumes:
       - ./data:/data                   # decisions, your labels, spend, setup answers (on Linux: writable by uid 911)
-      - ./config:/config:ro            # policy.txt: your family's rules (optional)
+      - ./config:/config:ro            # optional files of your own that Curator only reads (a certificate, a rules file)
     ports:
       - "127.0.0.1:8080:8080"          # the decide page; see "The decide page" in the README before opening it up
     mem_limit: 768m

@@ -3,6 +3,61 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.8.0
+
+Your family's rules are written on a page now, tried on one title, and applied to the titles already judged
+with one button. Upgrading is recommended with Claude or a model: **Try one title** did not judge a title
+again. Nothing needs to be done by hand, and a `policy.txt` file keeps working.
+
+**Added**
+- **Your rules**, a new page in the menu. With Claude or a model it holds the family's rules in a text box,
+  starting from the built-in ones. **Save** takes effect at the next run: no file, no `config` folder and
+  no restart. The rules can be 4,000 characters long.
+- **Ready-made lines** under the box (older films, scary villains, a death in the story, anime, superheroes
+  and more): one press adds the line, and you change it to fit.
+- **Try them on one title.** Type part of a title's name; the page shows the new answer and its reason
+  beside the answer the title had. On live this is the title's answer from then on.
+- **Judge them again with these rules.** The page counts the titles judged before your rules last changed
+  and what judging them again costs. Only when you press the button are they looked at again, at up to half
+  the nightly limit and never into the last tenth of the monthly budget, so new titles go first. Titles you
+  labelled are skipped, a title in Kids that the new rules doubt stays there and waits for you, and
+  **Changed by your new rules** lists every answer that changed. **Stop** ends it.
+- **What your rules caught**: the titles with a kids rating that were kept out, and the ones without a kids
+  rating that were let in, each with its reason.
+- With the Simple rules the page shows the ratings and genres that decide, and what rules in your own words
+  would add.
+
+**Changed**
+- The rules are read at every run. A rules file (`policy.txt`) edited by hand no longer needs a restart
+  either.
+- Rules saved on the page win over a rules file. **Go back to the file** (or to the built-in rules) undoes
+  that, and keeps what you wrote in `policy.before-reset.txt` in the data folder.
+- A change to the rules or to the children's ages no longer needs `decisions.json` deleted to reach the
+  titles already judged: the button above does it, and keeps your answers.
+- Titles you left out of Kids in one go stay left out when they are judged again and the answer is still
+  not for kids.
+- The log's line at the start reads `family rules: from the Your rules page`, `from /config/policy.txt` or
+  `built-in default`.
+
+**Fixed**
+- **Try one title** on the Tools page and `--only "Title"` did nothing for a title Curator had already
+  judged: the old answer was kept and no model was asked. They judge the title again now, which costs one
+  call with Claude.
+
+**Security**
+- The new page's buttons need the page login and refuse a form sent from another site, like the other
+  pages. The rules are your own text; they are shown escaped and sent only to the model you chose.
+
+**Tests**
+- Unit tests for the page (login, another site, an empty and an overlong save, a file that can't be read),
+  the try, judging again within its share of the night and the budget, and the two lists. The demo has the
+  page, with made-up titles.
+
+**Docs**
+- The README, the feature guide and the four install guides describe the page; new installs have no rules
+  file to copy. The `config` folder stays in the example Compose file and the Unraid template for files of
+  your own, such as a certificate. The roadmap item "What Curator found" keeps only the weekly email count.
+
 ## 1.7.0
 
 The decide page shows how little it asks of you, gives each title's rating and genres, and settles a long

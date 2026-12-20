@@ -84,6 +84,30 @@ class Demo(unittest.TestCase):
         self.assertFalse(demo.curator._run_lock.locked())
         self.assertIn("Step 6", post("/setup/claude", judge="rules", middle="kids"))     # on to Options
 
+    def test_your_rules_page_saves_and_tries_inside_the_demo(self):
+        page = get("/rules")
+        for part in ("Saved on this page.", "judge a G or PG from before 1985", "The children: ages 4 and 7.",
+                     "Older films</button>", "Try them on one title", "were judged before your rules last changed",
+                     "Changed by your new rules (1)", "The Hollow at Bramble Hill", "Before: for kids.",
+                     "A kids rating, but not for your kids (2)", "The Scarecrow&#x27;s Lantern",
+                     "No kids rating, but fine for your kids (2)", "Mabel&#x27;s Travelling Zoo"):
+            self.assertIn(part, page)
+        self.assertIn("Saved. Titles judged", post("/rules", rules="Only films about boats."))
+        self.assertIn(">Only films about boats.</textarea>", get("/rules"))
+        with open(os.path.join(demo.DATA, "policy.txt"), encoding="utf-8") as f:      # in the temporary folder only
+            self.assertEqual(f.read(), "Only films about boats.\n")
+        post("/rules/try", title="marble")
+        for _ in range(40):
+            if demo.curator._job["ended"] and demo.curator._tried["at"]:
+                break
+            time.sleep(0.05)
+        page = get("/rules")
+        self.assertIn("The Great Marble Race (2023)", page)
+        self.assertIn("The demo asks no model", page)
+        self.assertIn("demo: The Great Marble Race would be judged again here", "\n".join(demo.curator.LOG_LINES))
+        self.assertIn("Judging again:", post("/rules/again"))
+        self.assertIn("were judged before your rules last changed", post("/rules/again", stop="1"))
+
     def test_updates_page_shows_a_made_up_version_and_asks_nobody(self):
         self.assertNotIn("is available", get("/"))        # the banner starts dismissed, so the pictures stay plain
         page = get("/updates")

@@ -5,6 +5,7 @@
 """
 
 import base64
+import datetime as dt
 import http.client
 import importlib
 import io
@@ -15,6 +16,7 @@ import threading
 import time
 import types
 import unittest
+import urllib.parse
 from unittest import mock
 
 # A known environment, whatever the container was started with.
@@ -1343,6 +1345,333 @@ class DecidePage(unittest.TestCase):
         page = c.render_page()
         self.assertIn(f"the newest {c.WEEK_SHOWN} of {c.WEEK_SHOWN + 5}", page)
         self.assertEqual(page.count('href="/find?q='), c.WEEK_SHOWN)
+
+
+class OnlyServer(LabelServer):
+    """A LabelServer that gives a one-title run just that title, as a real server does."""
+
+    def titles(self, lib, kind, only=""):
+        return iter([t for t in self.lib.get(lib, []) if not only or t["title"].lower() == only.lower()])
+
+
+class RuleClaude:
+    """Stands in for Claude: keeps the instructions it was sent, and answers per title (kids and sure unless told)."""
+
+    def __init__(self, module):
+        self.c, self.answers, self.asked, self.system, self.messages = module, {}, [], [], self
+
+    def parse(self, **kw):
+        title = json.loads(kw["messages"][0]["content"])["title"]
+        self.asked.append(title)
+        self.system.append(kw["system"])
+        verdict, confidence = self.answers.get(title, ("kids", "high"))
+        v = self.c.VERDICT(verdict=verdict, confidence=confidence, reason=f"because of {title}", parent_note="")
+        return types.SimpleNamespace(usage=types.SimpleNamespace(input_tokens=1000, output_tokens=100),
+                                     stop_reason="end_turn", parsed_output=v)
+
+
+class YourRules(unittest.TestCase):
+    """The Your rules page: rules saved without a restart, a try on one title, judging the earlier titles
+    again, and what the rules decided against the rating."""
+    FILES = DecidePage.FILES + ("rules.json", "policy.txt", "policy.before-reset.txt", "usage.json")
+    PORT = 18098
+    AUTH = DecidePage.AUTH
+    ENV = {"JELLYFIN_URL": "http://j", "JELLYFIN_API_KEY": "k", "RADARR_URL": "http://r", "RADARR_KEY": "k",
+           "MOVIES_ROOT": "/data/Movies", "MODE": "live", "MOVES": "live", "MATCH_FIX": "off", "LOGO_CHECK": "off",
+           "ANTHROPIC_API_KEY": "k", "PAGE_PASSWORD": "pw", "PAGE_USER": "curator"}
+
+    def setUp(self):
+        for name in self.FILES:
+            path = os.path.join(os.environ["DATA_DIR"], name)
+            if os.path.isdir(path):
+                os.rmdir(path)
+            elif os.path.exists(path):
+                os.remove(path)
+
+    def tearDown(self):
+        self.setUp()
+        time.sleep = SLEEP              # start() switches the waits off, for every module
+        importlib.reload(curator)
+
+    def start(self, titles, **env):
+        """Curator live with Claude deciding, a server with `titles` and a Radarr that has every one of them."""
+        c = reloaded(**{**self.ENV, **env})
+        c.SERVER = OnlyServer(titles)
+        c.SERVER.refresh = lambda *a: None
+        c.time.sleep = lambda s: None
+        radarr = []
+        for lib, rows in titles.items():
+            for t in rows:
+                t["ids"] = {"tmdb": str(900000 + len(radarr))}
+                folder = "/data/Movies/_Kids/" if lib == "Kids Movies" else "/data/Movies/"
+                radarr.append({"id": len(radarr) + 1, "title": t["title"], "tmdbId": 900000 + len(radarr),
+                               "path": folder + t["title"]})
+
+        def arr(name, path, method="GET", body=None):
+            if method == "PUT":
+                next(a for a in radarr if a["id"] == body["id"])["path"] = body["path"]
+                return body
+            if path.startswith("/movie/"):
+                return dict(next(a for a in radarr if str(a["id"]) == path.split("/")[2].split("?")[0]))
+            return radarr
+        c.arr = arr
+        claude = RuleClaude(c)
+        c.ClaudeClient = lambda: claude
+        return c, claude
+
+    def older(self, c, *keys):
+        """Dates the decisions an hour back: a test's run and its rules change fall in the same second."""
+        d = c.load("decisions.json", {})
+        then = (dt.datetime.now(c.TZ) - dt.timedelta(hours=1)).isoformat(timespec="seconds")
+        for k in keys or d:
+            d[k]["decided"] = then
+        c.save("decisions.json", d)
+
+    def serve(self, c):
+        server = pk.start_server(self.PORT, c.DecideHandler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        return lambda method, path, body=None, **h: ask(self.PORT, method, path, body, **{**self.AUTH, **h})
+
+    def test_rules_saved_on_the_page_reach_the_model_without_a_restart(self):
+        c, claude = self.start({"Movies": [a_title("1", "Pip")], "Kids Movies": []})
+        web = self.serve(c)
+        page = web("GET", "/rules")[2]
+        self.assertIn("These are the built-in rules.", page)
+        self.assertIn("a kids title is one made for children", page)
+        self.assertIn('href="/rules" aria-current="page">Your rules</a>', page)
+        rules = "Only puppet shows.\n\n# a line that starts with a hash is a line here\nNothing with <script> wolves."
+        body = urllib.parse.urlencode({"rules": rules})
+        self.assertEqual(ask(self.PORT, "POST", "/rules", body)[0], 401)                         # no login
+        self.assertEqual(web("POST", "/rules", body, Origin="http://other.example")[0], 403)     # another site
+        for path in ("/rules/reset", "/rules/try", "/rules/again"):                              # never on a GET
+            self.assertEqual(web("GET", path)[0], 404, path)
+        self.assertEqual(web("POST", "/rules/nothing", "")[0], 404)
+        self.assertFalse(os.path.exists(c.PAGE_POLICY))
+        status, _, page = web("POST", "/rules", "rules=+%0A+")                                   # nothing typed
+        self.assertEqual(status, 400)
+        self.assertIn("Write your rules first", page)
+        long = "wolves " * 600
+        status, _, page = web("POST", "/rules", urllib.parse.urlencode({"rules": long}))         # too long
+        self.assertEqual(status, 400)
+        self.assertIn("4,199 characters", page)
+        self.assertIn(long.strip() + "</textarea>", page)                                        # nothing typed is lost
+        self.assertFalse(os.path.exists(c.PAGE_POLICY))
+        status, headers, _ = web("POST", "/rules", body)
+        self.assertEqual((status, headers["Location"]), (303, "/rules?did=saved"))
+        page = web("GET", "/rules?did=saved")[2]
+        self.assertIn("Saved. Titles judged from the next run on follow these rules.", page)
+        self.assertIn("Saved on this page.", page)
+        self.assertIn("Nothing with &lt;script&gt; wolves.</textarea>", page)
+        self.assertNotIn("<script> wolves", page)
+        self.assertIn("Go back to the built-in rules", page)
+        c.run_once()                                                                             # the same Curator, not restarted
+        self.assertEqual(claude.asked, ["Pip"])
+        self.assertIn("kids list. Only puppet shows.\n\n# a line that starts with a hash is a line here Nothing with "
+                      "<script> wolves.\n\nUse what you know", claude.system[0])
+        self.assertNotIn(c.DEFAULT_POLICY, claude.system[0])
+        self.assertIn("saved", c.load("rules.json", {}))
+        # the same text again changes nothing that is sent, so no titles count as judged by earlier rules
+        was = c.load("rules.json", {})
+        self.assertEqual(web("POST", "/rules", body)[0], 303)
+        self.assertEqual(c.load("rules.json", {}), was)
+
+    def test_a_rules_file_is_used_until_the_page_saves_and_the_button_goes_back_to_it(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as f:
+            f.write("# Copy this file and edit it\nOnly films\nabout boats.\n")
+        c, claude = self.start({"Movies": [a_title("1", "Pip")], "Kids Movies": []}, POLICY_FILE=f.name)
+        web = self.serve(c)
+        page = web("GET", "/rules")[2]
+        self.assertIn("These come from the file", page)
+        self.assertIn(">Only films\nabout boats.</textarea>", page)
+        self.assertNotIn("Copy this file", page)
+        self.assertEqual(c.policy_in_use(), ("Only films about boats.", "file"))
+        self.assertEqual(web("POST", "/rules", "rules=Only+films+about+trains.")[0], 303)
+        self.assertEqual(c.policy_in_use(), ("Only films about trains.", "page"))
+        self.assertIn("Go back to the file", web("GET", "/rules")[2])
+        with open(f.name, encoding="utf-8") as kept:
+            self.assertIn("about boats", kept.read())                                            # the file is left as it is
+        status, headers, _ = web("POST", "/rules/reset", "")
+        self.assertEqual((status, headers["Location"]), (303, "/rules?did=reset"))
+        self.assertEqual(c.policy_in_use(), ("Only films about boats.", "file"))
+        with open(os.path.join(os.environ["DATA_DIR"], "policy.before-reset.txt"), encoding="utf-8") as kept:
+            self.assertEqual(kept.read(), "Only films about trains.\n")
+        # a file edited by hand is read at the next run too, with no restart, and the change is noted
+        c.run_once()
+        was = c.load("rules.json", {})
+        with open(f.name, "w", encoding="utf-8") as edited:
+            edited.write("Only films about kites.\n")
+        c._one_title("Pip")
+        self.assertIn("Only films about kites.", claude.system[-1])
+        now = c.load("rules.json", {})
+        self.assertNotEqual(now["fp"], was["fp"])
+        self.assertIn("saved", now)
+
+    def test_rules_that_cant_be_read_fail_the_run_and_the_page_says_so(self):
+        c, claude = self.start({"Movies": [a_title("1", "Pip")], "Kids Movies": []})
+        os.mkdir(c.PAGE_POLICY)                                                                  # a folder where the rules should be
+        with self.assertRaises(RuntimeError) as stop:
+            c.run_once()
+        self.assertIn("Can't read the family rules", str(stop.exception))
+        self.assertEqual(claude.asked, [])                                                       # never judged by the wrong rules
+        self.assertIn("Can&#x27;t read the family rules", c.render_rules())
+
+    def test_a_try_judges_a_title_again_and_shows_both_answers(self):
+        titles = {"Movies": [a_title("1", "Pip the Brave"), a_title("2", "Pip at Sea"), a_title("3", "Kite")],
+                  "Kids Movies": []}
+        c, claude = self.start(titles)
+        c.run_once()
+        self.assertEqual(sorted(claude.asked), ["Kite", "Pip at Sea", "Pip the Brave"])
+        c._one_title("Kite")                                                                     # Tools, and --only
+        self.assertEqual(claude.asked.count("Kite"), 2)                                          # asked, not skipped as judged
+        web = self.serve(c)
+        self.assertEqual(web("POST", "/rules/try", "title=+")[0], 400)
+        status, _, page = web("POST", "/rules/try", "title=pip")                                 # fits two
+        self.assertEqual(status, 200)
+        self.assertIn("2 titles have “pip” in their name.", page)
+        self.assertEqual(page.count("Try this one"), 2)
+        claude.answers["Pip at Sea"] = ("not-kids", "low")
+        status, headers, _ = web("POST", "/rules/try", "title=at+sea")                           # part of one name
+        self.assertEqual((status, headers["Location"]), (303, "/rules#try"))
+        for _ in range(100):
+            if c._job["ended"]:
+                break
+            SLEEP(0.05)
+        self.assertEqual(claude.asked.count("Pip at Sea"), 2)
+        page = web("GET", "/rules")[2]
+        self.assertIn("Pip at Sea (2000)", page)
+        self.assertIn("Not for kids, not sure", page)
+        self.assertIn("Before: for kids. because of Pip at Sea", page)
+        d = c.load("decisions.json", {})["key-Pip at Sea"]
+        self.assertEqual((d["verdict"], d["confidence"]), ("not-kids", "low"))
+        self.assertNotIn("was", d)                                                               # a try is not a rules change
+        web("POST", "/rules/try", "title=No+Such+Film")
+        for _ in range(100):
+            if c._job["ended"] and c._tried["title"] == "No Such Film":
+                break
+            SLEEP(0.05)
+        self.assertIn("No title named “No Such Film” was found", web("GET", "/rules")[2])
+
+    def test_in_preview_a_try_sends_nothing(self):
+        c, claude = self.start({"Movies": [a_title("1", "Pip")], "Kids Movies": []}, MODE="preview")
+        web = self.serve(c)
+        page = web("GET", "/rules")[2]
+        self.assertIn("Preview: nothing is sent to Claude yet", page)
+        self.assertNotIn('action="/rules/try"', page)
+        status, _, page = web("POST", "/rules/try", "title=Pip")
+        self.assertEqual(status, 409)
+        self.assertIn("Curator is in preview", page)
+        self.assertEqual(claude.asked, [])
+
+    def test_the_earlier_titles_are_judged_again_only_when_asked_and_a_share_a_night(self):
+        titles = {"Movies": [a_title("1", "Ash"), a_title("2", "Birch"), a_title("3", "Cedar"),
+                             a_title("4", "Mine", labels=["curator-not-kids"]), a_title("5", "Smoke", "R", ("Crime",))],
+                  "Kids Movies": [a_title("6", "Dune Buggy")]}
+        c, claude = self.start(titles, MAX_CALLS_PER_RUN="4")
+        c.run_once()
+        c.run_once()                                       # the limit of 4 a night left one for the second night
+        self.assertEqual(len(claude.asked), 5)
+        self.older(c)
+        d = c.load("decisions.json", {})
+        d["key-Birch"].update(verdict="not-kids", confidence="low", left_out=True, in_kids=False)   # left out in one go
+        d["ghost"] = {**d["key-Ash"], "title": "Ghost"}    # judged once, no longer on the server
+        c.save("decisions.json", d)
+        web = self.serve(c)
+        self.assertNotIn("judged before your rules last changed", web("GET", "/rules")[2])
+        self.assertEqual(web("POST", "/rules", "rules=Nothing+with+sand+or+trees.")[0], 303)
+        c.run_once()
+        self.assertEqual(len(claude.asked), 5)             # a rules change alone asks nothing again
+        page = web("GET", "/rules")[2]
+        self.assertIn("4 titles were judged before your rules last changed", page)     # not Mine (labelled), Smoke (rated R), Ghost
+        self.assertIn("Judging them again costs less than a cent of your $1.00 monthly budget, at up to 2 a night, so about 2 nights",
+                      page)
+        self.assertEqual(ask(self.PORT, "POST", "/rules/again", "")[0], 401)
+        status, headers, _ = web("POST", "/rules/again", "")
+        self.assertEqual((status, headers["Location"]), (303, "/rules?did=again"))
+        self.assertIn("Judging again: 4 titles left", web("GET", "/rules")[2])
+        claude.answers.update({"Ash": ("not-kids", "high"), "Birch": ("not-kids", "low"), "Dune Buggy": ("not-kids", "high")})
+        titles["Movies"].append(a_title("7", "Newcomer"))
+        c.run_once()                                       # 2 of the 4, and the new title still gets its turn
+        self.assertEqual(sorted(claude.asked[5:]), ["Ash", "Birch", "Newcomer"])
+        self.assertEqual(claude.system[-1].count("Nothing with sand or trees."), 1)
+        d = c.load("decisions.json", {})
+        self.assertEqual((d["key-Ash"]["verdict"], d["key-Ash"]["was"]), ("not-kids", "kids"))
+        self.assertTrue(d["key-Birch"]["left_out"])        # still not for kids: you stay unasked
+        self.assertNotIn("was", d["key-Birch"])
+        self.assertIn("Judging again: 2 titles left", web("GET", "/rules")[2])
+        c.run_once()
+        self.assertEqual(sorted(claude.asked[8:]), ["Cedar", "Dune Buggy"])
+        d = c.load("decisions.json", {})
+        self.assertTrue(d["key-Dune Buggy"]["held"])       # in Kids, doubted by the new rules: it stays and waits
+        self.assertNotIn("again", c.load("rules.json", {}))                  # done, so the nights after ask nothing
+        c.run_once()
+        self.assertEqual(len(claude.asked), 10)
+        page = web("GET", "/rules")[2]
+        self.assertNotIn("Judging again", page)
+        self.assertNotIn("judged before your rules last changed", page)
+        self.assertIn("Changed by your new rules (2)", page)
+        self.assertIn("Stays in Kids until you choose", page)
+        self.assertIn("Before: for kids.", page)
+        # Stop ends it, and what was judged again keeps its answer; a new round starts its own list of changes
+        self.older(c)
+        web("POST", "/rules/again", "")
+        self.assertIn("again", c.load("rules.json", {}))
+        self.assertNotIn("Changed by your new rules", web("GET", "/rules")[2])
+        status, headers, _ = web("POST", "/rules/again", "stop=1")
+        self.assertEqual((status, headers["Location"]), (303, "/rules?did=stopped"))
+        self.assertNotIn("again", c.load("rules.json", {}))
+        c.run_once()
+        self.assertEqual(len(claude.asked), 10)
+
+    def test_judging_again_leaves_the_end_of_the_budget_to_new_titles(self):
+        c = reloaded(**self.ENV)
+        budget = types.SimpleNamespace(calls=0, price_in=0.1, price_out=0.5, m={"usd": 0.89})
+        self.assertTrue(c.again_room(budget))
+        budget.m["usd"] = 0.90
+        self.assertFalse(c.again_room(budget))             # of $1.00: the last tenth is for new titles
+        budget.price_in = budget.price_out = 0.0
+        self.assertTrue(c.again_room(budget))              # a free model has no budget to keep
+        budget.calls = c.MAX_CALLS_PER_RUN // 2
+        self.assertFalse(c.again_room(budget))
+        self.assertEqual(reloaded(**self.ENV, MAX_CALLS_PER_RUN="1").AGAIN_PER_RUN, 1)       # never a share of none
+
+    def test_what_the_rules_decided_against_the_rating(self):
+        c = reloaded(**self.ENV)
+        base = {"library": "Movies", "year": 1977, "source": c.MODEL, "genres": ["Family"], "decided": "2026-01-02T03:04:05+00:00"}
+        c.save("decisions.json", {
+            "a": {**base, "title": "Old <b>Barn", "rating": "G", "verdict": "not-kids", "confidence": "high",
+                  "reason": "A frightening fire scene."},
+            "b": {**base, "title": "Night Ferry", "rating": "PG", "verdict": "kids", "confidence": "high", "reason": "Gentle."},
+            "c": {**base, "title": "Loose End", "rating": "unrated", "verdict": "kids", "confidence": "low", "reason": "?"},
+            "d": {**base, "title": "By Rating", "rating": "G", "verdict": "not-kids", "confidence": "high", "source": "rules"},
+            "e": {**base, "title": "As Rated", "rating": "G", "verdict": "kids", "confidence": "high"},
+            "f": {k: v for k, v in base.items() if k != "library"} | {"title": "No Library", "rating": "G", "verdict": "not-kids"}})
+        c.save("decisions.json", {**c.load("decisions.json", {}),
+                                  "g": {**base, "title": "My Pick", "rating": "PG", "verdict": "kids", "confidence": "high"}})
+        c.save("overrides.json", {"g": {"label": "curator-kids"}})            # where a labelled title is, is your doing
+        out, let_in = c.caught(c.load("decisions.json", {}), c.load("overrides.json", {}))
+        self.assertEqual(([k for k, _ in out], [k for k, _ in let_in]), (["a"], ["b"]))
+        page = c.render_rules()
+        self.assertIn("A kids rating, but not for your kids (1)", page)
+        self.assertIn("No kids rating, but fine for your kids (1)", page)
+        self.assertIn("Old &lt;b&gt;Barn (1977)", page)
+        self.assertIn("A frightening fire scene.", page)
+        self.assertNotIn("By Rating", page)
+        self.assertNotIn("Loose End", page)
+
+    def test_with_the_simple_rules_the_page_shows_them_and_takes_no_rules(self):
+        c = reloaded(**{**self.ENV, "JUDGE": "rules", "RULES_KIDS_RATINGS": "G,gb/U", "RULES_MIDDLE": "kids"})
+        web = self.serve(c)
+        page = web("GET", "/rules")[2]
+        self.assertIn("Curator is on the Simple rules", page)
+        self.assertIn("G, gb/U", page)
+        self.assertIn("These go to Kids.", page)
+        self.assertIn("Rules in your own words", page)
+        self.assertNotIn("<textarea", page)
+        self.assertNotIn("<form", page.split("</nav>", 1)[1])
+        for path in ("/rules", "/rules/reset", "/rules/try", "/rules/again"):
+            self.assertEqual(web("POST", path, "rules=x&title=x")[0], 404, path)
+        self.assertFalse(os.path.exists(c.PAGE_POLICY))
 
 
 class TmdbLinks(unittest.TestCase):

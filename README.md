@@ -30,6 +30,7 @@ sorting each title.
 | A title someone else adds or requests | Usually lands in the main folder (the default root folder in Radarr, Sonarr and request apps) until you move it | Sorted overnight once Curator is live, and moved through Radarr/Sonarr so their records stay right |
 | The library you already have | Sorted one title at a time | Gone through in the first nights after you switch Curator to live; preview lists what it would do first |
 | An old film rated G that frightens a four-year-old, or a film with no rating at all | The rating decides, here and in the servers' own parental limits: let in, or blocked | With Claude or a model of your own, judged on what happens in it; the ones it isn't sure of wait for you on a small page |
+| Rules of your own (nothing with a pet dying, anime only when it is made for children) | In your head, one title at a time; whoever else adds a title has to know them | Written once on the [Your rules](#your-rules) page in plain sentences. Every new title is judged by them, you can try them on one title, and the page lists what they caught that the rating missed |
 | Children of different ages | Tags added by hand for the youngest, which gets harder as the library grows | [Age groups](#age-groups): each child's account gets its own list from the one Kids library, labelled by Curator (Plex needs Plex Pass; with the Simple rules the age comes from the rating) |
 | Plex putting kids titles back in the main library | Found when someone notices | The leak sweep takes them out again (Plex only) |
 
@@ -48,8 +49,8 @@ The demo shows every page with made-up titles. It asks for no login, contacts no
 docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
 ```
 
-Open <http://localhost:8080> for the decide page, `/find` to find a title and label it, `/setup` for the
-setup page, `/ages` for age groups, `/settings` and `/email`.
+Open <http://localhost:8080> for the decide page, `/find` to find a title and label it, `/rules` for your
+rules and what they caught, `/setup` for the setup page, `/ages` for age groups, `/settings` and `/email`.
 The pictures in these guides come from it. The demo has no login, so it listens on this computer only.
 
 The demo shows Claude deciding. To see the free Simple rules, where more titles wait and one button settles
@@ -251,7 +252,6 @@ If you know Docker Compose:
 git clone https://github.com/plainthreatlabs/curator.git && cd curator
 cp compose.example.yaml compose.yaml
 mkdir -p data config && sudo chown 911:911 data
-cp policy.example.txt config/policy.txt       # then edit it: these are your family's rules
 docker compose up -d                          # add --build after uncommenting "build: ." to build it yourself
 docker compose logs curator                   # shows the setup code
 ```
@@ -319,11 +319,24 @@ With a media server set in `.env`, the setup page never appears.
 
 ## Your rules
 
-`config/policy.txt` is plain text: what counts as a kids title in your house, what doesn't, and a few titles
-you count each way. It becomes part of Claude's instructions. `AUDIENCE` says how old the children are.
-Curator reads the file when it starts, so restart it after a change. New rules apply to new titles; to have
-every title judged again, delete `data/decisions.json` (this costs one call per title).
-[Your family's rules](docs/features.md#your-familys-rules) has the steps for each install.
+With Claude or a model, the **Your rules** page holds what counts as a kids title in your house, in plain
+sentences: what is fine, what isn't, and a few titles you count each way. It starts from built-in rules, and
+ready-made lines (older films, scary villains, a death in the story, anime) go in with one press.
+
+<img src="docs/images/rules.png" width="560" alt="The Your rules page: the family's rules in a text box with ready-made lines under it, a try on one title, 8 titles judged before the rules last changed, and the titles the rules judged against their rating">
+
+- **Save** takes effect at the next run. Nothing restarts, and there is no file to edit.
+- **Try them on one title:** type part of a name, and the page shows the answer beside the one the title had.
+- **Titles already judged:** new rules apply to titles judged from then on. One button has the earlier ones
+  judged again, with the count and the cost shown first. New titles still go first, your own labels stand,
+  and a title in Kids that the new rules doubt stays there and waits for you.
+- **What your rules caught** lists the titles with a kids rating that were kept out, and the ones without a
+  kids rating that were let in: what a Kids folder filled by rating, or a rating limit on the server, gets
+  wrong.
+
+`AUDIENCE` (Children, on the setup page) says how old the children are. With the Simple rules the page shows
+the ratings and genres that decide instead. A `policy.txt` file from before 1.8 keeps working until you save
+on the page. [Your family's rules](docs/features.md#your-familys-rules) has every step.
 
 ## Who decides
 
@@ -333,7 +346,7 @@ page in the same way. You don't need a key or a model to start: the setup page s
 
 | `JUDGE` | On the setup page | Cost | What you get |
 |---|---|---|---|
-| `rules` | Simple | Free, no account, no model | The rating and genres decide, by the ratings and genres you tick. No parent tips, no logo check, no TMDb keywords, and your `policy.txt` isn't used |
+| `rules` | Simple | Free, no account, no model | The rating and genres decide, by the ratings and genres you tick. No parent tips, no logo check, no TMDb keywords, and no rules in your own words |
 | `llm` | A free AI service, or a model on your own machine | Free on a service's free tier or with a model of your own | The same question put to another model through an OpenAI-compatible address. Your rules and parent tips work; the logo check doesn't. Small models make more mistakes |
 | `claude` | Claude | An Anthropic API key; well under a dollar for a few thousand titles | The best judgement, your rules in plain language, parent tips, the logo check |
 
@@ -459,7 +472,7 @@ are refused, which keeps a web page elsewhere from reaching Curator through your
 | `LLM_FALLBACK` | `off` | `claude`: when that model doesn't answer, Claude does (needs `ANTHROPIC_API_KEY`; within `MONTHLY_BUDGET_USD`) |
 | `RULES_KIDS_RATINGS`, `RULES_KIDS_GENRES`, `RULES_MIDDLE` | `G,TV-Y,TV-Y7,TV-Y7-FV,TV-G`; `Animation,Family,Children,Kids`; `ask` | `JUDGE=rules` |
 | `AUDIENCE` | empty | what Claude is told about the children, e.g. `ages 3 and 6` |
-| `POLICY_FILE` | `/config/policy.txt` | your rules; a built-in default is used without it |
+| `POLICY_FILE` | `/config/policy.txt` | a rules file, for a Curator run without its pages. Rules saved on the **Your rules** page win over it; with neither, the built-in rules are used |
 | `MONTHLY_BUDGET_USD` | `1.00` | Claude spend per calendar month |
 | `MAX_CALLS_PER_RUN` | `600` | titles sent to Claude per night |
 | `CLAUDE_MODEL` | `claude-haiku-5-5` | another model also needs `PRICE_IN_PER_MTOK` and `PRICE_OUT_PER_MTOK` |
@@ -520,7 +533,8 @@ once a new version is out.
 - **Back up:** copy Curator's data folder. It holds your settings, every decision, your answers on the decide
   page and the month's spend. With the example Compose file it is the `data` folder beside `compose.yaml`;
   on Unraid, `/mnt/user/appdata/curator/data`; with the NAS guide's file, the `curator-data` volume
-  (`docker cp curator:/data ./curator-backup` copies it out). Keep your `policy.txt` with it.
+  (`docker cp curator:/data ./curator-backup` copies it out). The rules you wrote on the **Your rules** page are
+  in it too; a rules file of your own in the `config` folder is not, so keep that with it.
 - **Roll back:** put the version you had before in place of `latest` in the image line (for example
   `ghcr.io/plainthreatlabs/curator:1.0.0`, without a `v`; the versions are listed under **Packages** on the
   GitHub page) and apply it as for an update. Restore the data folder from the backup if the newer version

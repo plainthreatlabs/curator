@@ -88,9 +88,6 @@ decisions are in the data volume (its name ends in `curator-data`) and are kept.
 
 ## Your family's rules
 
-With this file Curator uses its built-in rules. To use your own `policy.txt`, first make a folder for it on
-the NAS (for example `/volume1/docker/curator/config`) and put `policy.txt` in it. Then, in the Compose
-file, add a line under the first `volumes:`, below `- curator-data:/data`, that maps that folder to
-`/config`: `- /volume1/docker/curator/config:/config:ro`. Redeploy. See [Your rules](../README.md#your-rules).
-
-The rules file is only used with Claude or a model; Simple (the rules on the setup page) ignores it.
+Curator starts with built-in rules. With Claude or a model, write your own on Curator's **Your rules**
+page: no file is needed, and a change needs no restart. See
+[Your family's rules](features.md#your-familys-rules).

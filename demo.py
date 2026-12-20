@@ -12,6 +12,7 @@ folder that is gone when the demo stops.
     /updates  the Updates page, with a made-up newer version (its banner starts dismissed)
     /ages     the Age groups page: one kids library split for a 4-year-old and a 7-year-old
     /find     the Labelled titles page: the titles labelled by hand; search for any title to label it
+    /rules    the Your rules page: the family's rules in a text box, a try on one title, what the rules caught
 
 The demo shows Claude deciding. With JUDGE=rules in the environment (docker run -e JUDGE=rules ...) it shows
 the free Simple rules instead: more titles wait on the decide page, and one button there settles them.
@@ -134,7 +135,11 @@ def titles():
             ("The Quiet Orchard", 2019, "Movies", "PG", ["Drama"], "not-kids",
              "A quiet PG drama about grief, aimed at adults.", ""),
             ("Balloon Day", 2024, "Movies", "G", ["Animation", "Family"], "kids",
-             "A cheerful story about a town's balloon festival.", "")]
+             "A cheerful story about a town's balloon festival.", ""),
+            ("The Scarecrow's Lantern", 1979, "Movies", "G", ["Fantasy"], "not-kids",
+             "Rated G in 1979, but a barn fire and a long night chase by the scarecrow would frighten a young child.", ""),
+            ("Mabel's Travelling Zoo", 1961, "Movies", "unrated", ["Comedy", "Family"], "kids",
+             "Not rated: a gentle comedy about a zoo on the road, with nothing frightening in it.", "")]
     for i, (title, year, library, rating, genres, verdict, reason, note) in enumerate(sure):
         kids_genre = ", ".join(g for g in genres if g in ("Animation", "Family"))
         plain = f"Rated {rating}, {'genre ' + kids_genre if kids_genre else 'no kids genre'}."
@@ -170,6 +175,21 @@ write("overrides.json", {"demo-sure-0": {"label": "kids", "rk": "demo-sure-0"},
 write("answers.json", {
     "demo-sure-0": {"label": "kids", "title": "Pip and the Paper Boat (2020)", "when": "2026-01-10T19:42:00+00:00"},
     "demo-sure-1": {"label": "not-kids", "title": "Harbour Street (2018)", "when": "2026-01-10T19:41:00+00:00"}})
+if not RULES:
+    # The Your rules page: rules written on the page a day and a half ago, with a line about older films. The
+    # titles judged since then follow them, and one changed sides when it was judged again.
+    with open(os.path.join(DATA, "policy.txt"), "w", encoding="utf-8") as f:
+        f.write("A kids title is one made for children, or for the whole family to watch together.\n\n"
+                "Fine: cartoons and children's shows, and family films, animated or live-action, with villains, "
+                "mild peril, cartoon action and slapstick.\n\n"
+                "Not for kids: titles made for teens or adults, animated ones included; real horror; graphic "
+                "violence or strong language; documentaries, game shows and talk shows.\n\n"
+                "An older film can be rougher than its rating says: judge a G or PG from before 1985 by what "
+                "happens in it.\n\n"
+                "Keep out titles where a parent or a pet dies on screen.\n")
+    DECISIONS["demo-3"]["was"] = "kids"          # The Hollow at Bramble Hill: for kids by its G, until the rules changed
+    write("decisions.json", DECISIONS)
+    write("rules.json", {"saved": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=36)).isoformat(timespec="seconds")})
 filled(DATA).save()          # settings.json, so the decide page has its Settings link
 # Live with moves in preview: the titles here have been judged, and a move is only listed in the log.
 firstrun.write(DATA, {**firstrun.saved(DATA), "MODE": "live"})
@@ -205,6 +225,18 @@ def set_age(key, group):
 
 
 curator.set_age = set_age
+
+
+def try_title(title):
+    """Try on the Your rules page: the demo asks no model, so it shows the answer the title already has."""
+    rows = [(k, None, {**d, "reason": d["reason"] + " (The demo asks no model: this is the answer the title "
+                                                    "already had.)"}, True)
+            for k, d in curator.load("decisions.json", {}).items() if d["title"].lower() == title.lower()]
+    curator._tried.update(title=title, rows=rows, at=time.time())
+    curator.log(f"demo: {title} would be judged again here; nothing was contacted")
+
+
+curator._try_title = try_title
 curator.SETTINGS = firstrun.Flow(lambda: filled(DATA, settings=True), settings=True, menu=lambda: curator.menu("/settings"))
 
 
@@ -289,8 +321,8 @@ def main():
     pk.start_server(PORT, Demo)
     print(f"Curator demo on port {PORT}: made-up titles, nothing is contacted, nothing is kept.\n"
           "  /  the decide page   /setup  the setup page   /settings  Settings   /email  the weekly email   "
-          "/tools  the Tools page   /ages  Age groups   /find  Labelled titles   /code  the setup-code page   "
-          "/updates  the Updates page", flush=True)
+          "/tools  the Tools page   /ages  Age groups   /find  Labelled titles   /rules  Your rules   "
+          "/code  the setup-code page   /updates  the Updates page", flush=True)
     try:
         while True:
             time.sleep(3600)

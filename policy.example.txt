@@ -1,5 +1,7 @@
-# Your family's rules for Curator. Copy this file, edit it, and mount it at /config/policy.txt
-# (or point POLICY_FILE at it). Without a file, Curator uses the same text as below.
+# Curator's built-in rules, as a start for a rules file. Most people don't need this file: with Claude or a
+# model, the Your rules page holds the same text, ready to change, and a save there needs no restart.
+# A file is for a Curator managed from files: mount it at /config/policy.txt (or point POLICY_FILE at it).
+# Rules saved on the page win over it.
 #
 # Everything here is sent to Claude or your model as part of its instructions, so write it the way
 # you would explain your rules to a babysitter: what counts as a kids title, what doesn't, and a few

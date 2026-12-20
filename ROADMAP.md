@@ -65,8 +65,10 @@ For anyone deciding whether Curator is worth keeping.
 Since 1.7.0 the decide page counts what the last run looked at: how many titles are for kids, how many are
 not, how many it would move, and how many wait for you.
 
-The plan is the same count in the weekly email after the first run, and how many titles with a family rating
-it flagged, with the reason for each (a scary scene, a sad death). Nothing is changed by it; it reads what
+Since 1.8.0 the Your rules page lists the titles with a kids rating that your rules kept out, with the reason
+for each (a scary scene, a sad death).
+
+The plan is the same counts in the weekly email after the first run. Nothing is changed by it; it reads what
 the run already found.
 
 ### Check what each child's account can see
