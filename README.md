@@ -32,7 +32,7 @@ sorting each title.
 | An old film rated G that frightens a four-year-old, or a film with no rating at all | The rating decides, here and in the servers' own parental limits: let in, or blocked | With Claude or a model of your own, judged on what happens in it; the ones it isn't sure of wait for you on a small page |
 | Knowing what's in a title before you press play | Nothing: a folder only says yes or no | With Claude or a model, a short [parent tip](docs/features.md#parent-tips) for each kids title with a scary or sad moment, such as *"A bright animated pirate adventure with songs and slapstick sword fights. A loud, dark storm at sea comes about an hour in, so a little one may want you close for that part."* All of them are on one page to read before movie night, where you can change one or drop it, and they can go at the top of each title's summary |
 | Rules of your own (nothing with a pet dying, anime only when it is made for children) | In your head, one title at a time; whoever else adds a title has to know them | Written once on the [Your rules](#your-rules) page in plain sentences. Every new title is judged by them, you can try them on one title, and the page lists what they caught that the rating missed |
-| Children of different ages | Tags added by hand for the youngest, which gets harder as the library grows | [Age groups](#age-groups): each child's account gets its own list from the one Kids library, labelled by Curator (Plex needs Plex Pass; with the Simple rules the age comes from the rating) |
+| Children of different ages | A library per age, with a folder to pick for every new title, or tags added by hand for the youngest, which gets harder as the library grows | [Age groups](#age-groups): each child's account gets its own list from the one Kids library, labelled by Curator. Nothing moves, and a title in the wrong group is one choice on its page (Plex needs Plex Pass; with the Simple rules the age comes from the rating) |
 | Plex putting kids titles back in the main library | Found when someone notices | The leak sweep takes them out again (Plex only) |
 
 The free Simple rules go by the rating and the genre, like the servers' own limits, and send the titles in
@@ -99,6 +99,9 @@ shows a banner and an **Updates** page with the release notes and the steps to u
 update itself ([Updates](docs/features.md#updates)).
 
 ## Age groups
+
+For children far apart in age; with one child, or children close in age, one Kids library is enough. Why
+not a library per child, or the server's rating limit: [Do you need it?](docs/age-groups.md#do-you-need-it)
 
 Optional, and off until you set it. Give Curator your age groups (`AGE_GROUPS=4,7,10`) and it labels each
 kids title with the youngest group it suits: `age-4`, `age-7` or `age-10`. You then let each child's account

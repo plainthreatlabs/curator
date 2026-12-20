@@ -13,6 +13,38 @@ kids title gets its age label, including the ones added after tonight.
 
 <img src="images/ages.png" width="520" alt="The Age groups page: kids titles listed under From age 4 and From age 7, each with a menu to move it to another group">
 
+## Do you need it?
+
+Not if you have one child, or children close in age. A Kids Movies and a Kids TV library that only their
+accounts can see does the job ([Child accounts](child-accounts.md)), and Curator keeps those two right without
+age groups. Leave this off.
+
+Age groups are for children far enough apart that the youngest shouldn't see everything the eldest can: a
+four-year-old and a ten-year-old, say.
+
+## Why not a library per child?
+
+That works, and many families do it: a library for the youngest, another for the older ones, and the older
+child's account sees both. Moving a child up is then one more library on their account; with age groups it is
+one more label. Where a library per age gets harder:
+
+| | A library per age, filled by hand | Age groups |
+|---|---|---|
+| A new title | Someone picks the right folder in Radarr or Sonarr as it is added. A request usually lands in the default folder and waits until you move it | Curator labels it in the nightly run, whoever added it |
+| Which age a title suits | You decide, one title at a time, or go by the rating | Claude or your model decides by what happens in it. You change any you disagree with |
+| A title in the wrong group | Move its files to the other folder | Choose another group on Curator's Age groups page. Nothing moves |
+| The older child's home screen | One library per age, with a film series split across them | One Kids Movies and one Kids TV library |
+| Tags added by hand for the youngest | Every new title needs one, which gets harder as the library grows | Every kids title gets its age label, including the ones added after tonight |
+
+## Why not the server's rating limit?
+
+Plex (with Plex Pass), Jellyfin and Emby can limit a child's account to a highest rating. That goes by the
+rating alone: an old film rated G with a frightening villain gets through, and a gentle PG film is kept out.
+With Claude or a model of your own, age groups go by what happens in the title instead.
+
+With the free Simple rules, Curator takes the age from the rating too, so a rating limit does about the same
+job. Age groups pay off with Claude or a model.
+
 ## How it works
 
 1. You choose the groups, for example `4, 7, 10`.
