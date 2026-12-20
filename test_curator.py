@@ -12,6 +12,7 @@ import io
 import json
 import os
 import re
+import shutil
 import tempfile
 import threading
 import time
@@ -307,7 +308,7 @@ class Pages(unittest.TestCase):
         status, _, body = ask(self.PORT, "GET", "/find?q=a")                         # the search: code first too
         self.assertEqual(status, 200)
         self.assertIn("Enter the page code", body)
-        self.assertNotIn("Labelled titles", body)
+        self.assertNotIn("<h1>Library</h1>", body)
         self.assertEqual(ask(self.PORT, "GET", "/ages")[0], 404)                    # no age groups set: no such page
         self.assertEqual(ask(self.PORT, "POST", "/settings/options", "password_off=1")[0], 401)
         status, _, body = ask(self.PORT, "POST", "/code", "code=0000-0000")
@@ -320,11 +321,11 @@ class Pages(unittest.TestCase):
         cookie = headers["Set-Cookie"].split(";")[0]
         status, _, body = ask(self.PORT, "GET", "/", Cookie=cookie)
         self.assertEqual(status, 200)
-        self.assertIn("Titles to decide", body)
+        self.assertIn("<h1>Review</h1>", body)
         self.assertEqual(ask(self.PORT, "POST", "/decide", "key=nothing&label=kids", Cookie=cookie)[0], 400)
         status, _, body = ask(self.PORT, "GET", "/find?q=%3Cscript%3E", Cookie=cookie)
         self.assertEqual(status, 200)
-        self.assertIn("Labelled titles", body)
+        self.assertIn("<h1>Library</h1>", body)
         self.assertNotIn("<script>", body)
         self.assertIn("&lt;script&gt;", body)
 
@@ -1010,7 +1011,8 @@ class AgeGroups(unittest.TestCase):
         for part in ("A child under 7", "A child of 7 to 9", "A child of 10 or older", "allow only these tags",
                      "age-4, age-5, age-7, age-10", "age-12 is a label of yours above every group",
                      "Wait until age labels are live",
-                     "Older than the rating says (1)", "Younger than the rating says (1)", "Parent tip: tip Wren",
+                     "Older than the rating says <b>1</b>", "Younger than the rating says <b>1</b>",
+                     '<summary>Parent tip</summary>tip Wren',
                      "from age 10"):
             self.assertIn(part, page)
         self.assertNotIn("Old", page.replace("older", "").replace("Older", ""))   # gone from the server
@@ -1112,6 +1114,16 @@ class YourLabels(unittest.TestCase):
                   for i, t in enumerate(titles["Kids Movies"])]
         return titles, radarr
 
+    def test_a_run_keeps_each_titles_poster_address_and_drops_a_gone_one(self):
+        titles, radarr = self.kids_folder()
+        titles["Kids Movies"][0]["thumb"] = "/library/metadata/1/thumb/5"
+        c, _, decisions = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        self.assertEqual(decisions["key-Balloon Day"]["thumb"], "/library/metadata/1/thumb/5")
+        self.assertNotIn("thumb", decisions["key-Quiet Harbour"])
+        del titles["Kids Movies"][0]["thumb"]                   # the server lost its poster
+        _, _, decisions = self.night(titles, radarr, RULES_MIDDLE="not-kids")
+        self.assertNotIn("thumb", decisions["key-Balloon Day"])
+
     def test_a_title_you_put_in_kids_waits_for_you_instead_of_moving_out(self):
         titles, radarr = self.kids_folder()
         c, moved, decisions = self.night(titles, radarr, RULES_MIDDLE="not-kids")
@@ -1122,7 +1134,7 @@ class YourLabels(unittest.TestCase):
         self.assertEqual([k for k, _ in c.pending_decisions()], ["key-Quiet Harbour"])
         self.assertIn("curator_pending_decisions 1", c.metrics_text())
         page = c.render_page()
-        self.assertIn("In your Kids library", page)
+        self.assertIn("Flagged in Kids", page)
         self.assertIn("Keep in Kids", page)
         self.assertIn("Take out", page)
         # Keep: your kids label, and it leaves the list; the next night moves nothing
@@ -1187,20 +1199,20 @@ class YourLabels(unittest.TestCase):
                                   "c": {**sure, "verdict": "kids", "title": "Pip <b>"}})
         c.save("overrides.json", {"b": {"label": "curator-kids", "rk": "2"}})
         found = c.render_find("balloon")
-        self.assertIn("Balloon Day (2014)", found)
+        self.assertRegex(found, r'Balloon Day(</a>)? <span class="yr">2014</span>')
         self.assertNotIn("Ledger of Smoke", found)
         self.assertIn("Not for kids</button>", found)                          # Curator says kids: offer the other
         mine = c.render_find("")                                              # no search: every title you labelled
-        self.assertIn("Ledger of Smoke (2014)", mine)
+        self.assertRegex(mine, r'Ledger of Smoke(</a>)? <span class="yr">2014</span>')
         self.assertIn("Clear my label", mine)
         self.assertNotIn("Balloon Day", mine)
         self.assertIn("Pip &lt;b&gt;", c.render_find("pip"))                  # escaped
         self.assertIn("&lt;script&gt;", c.render_find("<script>"))
         self.assertIn("No title matches", c.render_find("<script>"))
         self.assertEqual(len(c.find_titles("x" * 500)), 0)                    # a long search is cut, not an error
-        self.assertIn('action="/find"', c.render_page())                      # the decide page's search
+        self.assertIn('action="/find"', c.render_page())                      # the search in the top bar
         self.assertIn('href="/find"', c.render_page())                        # and the menu on every page
-        self.assertIn('aria-current="page">Labelled titles', mine)
+        self.assertIn('aria-current="page">Library', mine)
         self.assertEqual(c.back_to({"from": "find", "q": "Balloon Day"}), "/find?q=Balloon+Day")
         self.assertEqual(c.back_to({"from": "//evil.example"}), "/")
 
@@ -1238,14 +1250,14 @@ class DecidePage(unittest.TestCase):
         self.assertEqual(c.load("status.json", {})["found"],
                          {"looked": 5, "kids": 2, "not_kids": 3, "unjudged": 0, "to_kids": 0, "to_main": 1, "stuck": 2})
         page = c.render_page()
-        self.assertIn("looked at <b>5</b> titles: <b>2</b> for kids and <b>3</b> not.", page)
-        self.assertIn("It moved <b>1</b> out.", page)
-        self.assertIn("<b>2</b> can't be moved", page)
-        self.assertIn('data-of="5">2 of 5 titles are waiting', page)
-        self.assertIn("PG · Drama", page)
-        self.assertIn("PG · Family, Adventure", page)
-        self.assertIn("Now in Kids Movies", page)
-        self.assertIn("Now in Movies", page)
+        for label, n in (("for kids", 2), ("not for kids", 3), ("moved out of Kids", 1)):
+            self.assertRegex(page, rf">{label}</div><div[^>]*>{n}</div>")
+        self.assertIn("2 can't be moved: they aren't in Radarr or Sonarr.", page)
+        self.assertIn('data-of="5">2 titles need you. The rest of 5 are sorted.', page)
+        self.assertIn('<span class="rt">PG</span>Drama', page)
+        self.assertIn('<span class="rt">PG</span>Family, Adventure', page)
+        self.assertIn("In Kids Movies", page)
+        self.assertIn("In Movies", page)
         self.assertIn('<button class="guess">Not for kids</button>', page)       # the unsure one: where it stays
         self.assertNotIn('<button class="guess">Take out', page)               # never a push out of Kids
         # a click that moves a title says where it is now, without waiting for the night
@@ -1259,13 +1271,13 @@ class DecidePage(unittest.TestCase):
         titles, radarr = self.kids_folder()
         c, moved, _ = self.night(titles, radarr, MOVES="preview")
         self.assertEqual(moved, [])
-        self.assertIn("With moves on, it would move <b>1</b> out.", c.render_page())
+        self.assertRegex(c.render_page(), r">would move out of Kids</div><div[^>]*>1</div>")
         self.setUp()                                                           # a new install
         c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", MATCH_FIX="off")       # a model, in preview
         c.SERVER = LabelServer(titles)
         c.run_once()
         page = c.render_page()
-        self.assertIn("<b>2</b> are not judged yet: Claude judges titles once Curator is live", page)
+        self.assertIn("2 not judged yet: Claude judges titles once Curator is live", page)
         self.assertNotIn("data-of=", page)                                     # no "of 3" while some aren't judged
         self.assertIn("Every title has been sorted.", page)
 
@@ -1276,16 +1288,16 @@ class DecidePage(unittest.TestCase):
                                                                       "genres": ["<b>"]}})
         page = c.render_page()
         self.assertIn('<div class="cgroup">Movies</div>', page)
-        self.assertEqual(page.count("Now in"), 1)
-        self.assertIn("Not rated · &lt;b&gt;", page)
+        self.assertEqual(page.count('class="where"'), 1)
+        self.assertIn('<span class="rt">NR</span>&lt;b&gt;', page)
         self.assertNotIn("<i>", page)
-        self.assertNotIn("looked at", page)                                    # no run yet: no tally
+        self.assertNotIn('<table class="tiles"', page)                       # no run yet: no figures
         self.assertNotIn("leave-out", page)                                    # two titles: no button for the lot
 
     def test_the_age_group_a_guess_would_go_in(self):
         c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", AGE_GROUPS="4,7,10")
         c.save("decisions.json", {"a": {**self.UNSURE, "title": "Pip", "verdict": "kids", "min_age": 6}})
-        self.assertIn("for kids, from age 7", c.render_page())
+        self.assertIn("For kids, from age 7", c.render_page())
 
     def many(self, c, n=6):
         """n unsure titles the rules keep out, one unsure guessed for kids, one doubted in Kids, one in Kids
@@ -1396,17 +1408,120 @@ class DecidePage(unittest.TestCase):
         c.save("decisions.json", d)
         c.save("overrides.json", {"mine": {"label": "curator-kids", "rk": "1"}})
         page = c.render_page()
-        week = page[page.index('<details class="week">'):]
-        self.assertIn("sorted by itself this week (1)", week)
-        self.assertIn('<a href="/find?q=Pip+%26+%3Cb%3E">Pip &amp; &lt;b&gt; (2014)</a>', week)
+        week = page[page.index('<details class="week"'):]
+        self.assertIn("Sorted automatically this week <span>1</span>", week)
+        self.assertIn('<a href="/find?q=Pip+%26+%3Cb%3E">Pip &amp; &lt;b&gt; <span class="yr">2014</span></a>', week)
         self.assertIn("Gentle &lt;i&gt;", week)
         self.assertIn("A loud storm.", week)
         for gone in ("Last Month", "By Rating", "Labelled By Me", "Still Waiting"):
             self.assertNotIn(gone, week)
         c.save("decisions.json", {f"k{i}": {**sure, "title": f"T{i}"} for i in range(c.WEEK_SHOWN + 5)})
         page = c.render_page()
-        self.assertIn(f"the newest {c.WEEK_SHOWN} of {c.WEEK_SHOWN + 5}", page)
+        self.assertIn(f"newest {c.WEEK_SHOWN} of {c.WEEK_SHOWN + 5}", page)
         self.assertEqual(page.count('href="/find?q='), c.WEEK_SHOWN)
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"poster" * 20
+
+
+def get_bytes(port, path, cache=None, **headers):
+    """One GET to a test server: (status, content type, the body's bytes). `cache`: a list that gets the
+    reply's Cache-Control header."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    conn.request("GET", path, headers=headers)
+    r = conn.getresponse()
+    out = (r.status, r.getheader("Content-Type"), r.read())
+    if cache is not None:
+        cache.append(r.getheader("Cache-Control"))
+    conn.close()
+    return out
+
+
+class Posters(unittest.TestCase):
+    """Each card's poster: fetched once from the media server behind the page login, kept in the data folder,
+    a plain picture when there is none, and the saved ones no title uses deleted by a full run."""
+    PORT = 18121
+    AUTH = {"Authorization": "Basic " + base64.b64encode(b"curator:pw").decode()}
+    WAITS = {"verdict": "not-kids", "confidence": "low", "reason": "r", "source": "claude", "year": 2014,
+             "library": "Movies", "rating": "PG", "genres": ["Drama"], "in_kids": False}
+
+    def setUp(self):
+        self.c = reloaded(PAGE_PASSWORD="pw", PAGE_USER="curator", JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k")
+        shutil.rmtree(self.c.POSTERS, ignore_errors=True)
+        self.fetched = []
+        self.c.fetch_poster = lambda thumb: self.fetched.append(thumb) or JPEG
+        self.c.save("decisions.json", {"a": {**self.WAITS, "title": "Pip", "thumb": "/Items/a/Images/Primary?tag=1"},
+                                       "b": {**self.WAITS, "title": "Kite", "rating": "<b>"}})
+        self.server = pk.start_server(self.PORT, self.c.DecideHandler)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        shutil.rmtree(self.c.POSTERS, ignore_errors=True)
+        os.remove(os.path.join(os.environ["DATA_DIR"], "decisions.json"))
+        importlib.reload(curator)
+
+    def test_a_poster_is_fetched_once_behind_the_login_and_kept(self):
+        page = self.c.render_page()
+        name = re.search(r'<img src="/poster/([0-9a-f]{24})"', page).group(1)
+        self.assertIn('<div class="poster none">&lt;b&gt;</div>', page)        # no poster: its rating, escaped
+        self.assertEqual(get_bytes(self.PORT, f"/poster/{name}")[0], 401)       # the page login
+        self.assertEqual(self.fetched, [])
+        for _ in range(2):
+            self.assertEqual(get_bytes(self.PORT, f"/poster/{name}", **self.AUTH), (200, "image/jpeg", JPEG))
+        self.assertEqual(self.fetched, ["/Items/a/Images/Primary?tag=1"])        # asked once, then kept
+        self.assertTrue(os.path.isfile(os.path.join(self.c.POSTERS, name)))
+        for bad in ("../decisions.json", "ABC", name + "x", "%2e%2e%2fdecisions.json"):
+            self.assertEqual(get_bytes(self.PORT, f"/poster/{bad}", **self.AUTH)[0], 404)
+
+    def test_a_poster_that_cant_be_fetched_is_a_plain_picture_until_tomorrow(self):
+        def down(thumb):
+            self.fetched.append(thumb)
+            raise OSError("the server did not answer")
+        self.c.fetch_poster = down
+        name = re.search(r'/poster/([0-9a-f]{24})', self.c.render_page()).group(1)
+        for _ in range(3):
+            cache = []
+            status, ctype, body = get_bytes(self.PORT, f"/poster/{name}", cache, **self.AUTH)
+            self.assertEqual((status, ctype, cache), (200, "image/svg+xml", ["no-store"]))   # not kept by the browser
+            self.assertTrue(body.startswith(b"<svg"))
+        self.assertEqual(len(self.fetched), 1)                                  # not asked again on every page
+        unknown = "0" * 24                                                     # no page listed it: nothing to ask
+        self.assertEqual(get_bytes(self.PORT, f"/poster/{unknown}", **self.AUTH)[1], "image/svg+xml")
+        self.assertEqual(len(self.fetched), 1)
+
+    def test_a_poster_from_a_page_left_open_over_a_restart_is_still_found(self):
+        name = self.c.poster_file("a", "/Items/a/Images/Primary?tag=1")
+        self.c.POSTER_SRC.clear()                                               # Curator started again; no page yet
+        cache = []
+        self.assertEqual(get_bytes(self.PORT, f"/poster/{name}", cache, **self.AUTH), (200, "image/jpeg", JPEG))
+        self.assertEqual((self.fetched, cache), (["/Items/a/Images/Primary?tag=1"], ["private, max-age=86400"]))
+
+    def test_two_requests_for_one_poster_both_get_it(self):
+        name = re.search(r'/poster/([0-9a-f]{24})', self.c.render_page()).group(1)
+        gate = threading.Barrier(2)
+
+        def slow(thumb):
+            gate.wait(timeout=5)                                                # both are fetching at once
+            return JPEG
+        self.c.fetch_poster = slow
+        got = []
+        threads = [threading.Thread(target=lambda: got.append(get_bytes(self.PORT, f"/poster/{name}", **self.AUTH)))
+                   for _ in range(2)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(10)
+        self.assertEqual(got, [(200, "image/jpeg", JPEG)] * 2)
+        self.assertEqual(os.listdir(self.c.POSTERS), [name])                    # no .none note, no leftover file
+
+    def test_a_full_run_deletes_the_posters_no_title_uses(self):
+        os.makedirs(self.c.POSTERS, exist_ok=True)
+        keep = self.c.poster_file("a", "/Items/a/Images/Primary?tag=1")
+        for n in (keep, "1" * 24, "2" * 24 + ".none"):
+            open(os.path.join(self.c.POSTERS, n), "wb").close()
+        self.c.prune_posters(self.c.load("decisions.json", {}))
+        self.assertEqual(os.listdir(self.c.POSTERS), [keep])
 
 
 class OnlyServer(LabelServer):
@@ -1499,9 +1614,9 @@ class YourRules(unittest.TestCase):
         c, claude = self.start({"Movies": [a_title("1", "Pip")], "Kids Movies": []})
         web = self.serve(c)
         page = web("GET", "/rules")[2]
-        self.assertIn("These are the built-in rules.", page)
+        self.assertIn("The built-in rules", page)
         self.assertIn("a kids title is one made for children", page)
-        self.assertIn('href="/rules" aria-current="page">Your rules</a>', page)
+        self.assertIn('href="/rules" aria-current="page">Family rules</a>', page)
         rules = "Only puppet shows.\n\n# a line that starts with a hash is a line here\nNothing with <script> wolves."
         body = urllib.parse.urlencode({"rules": rules})
         self.assertEqual(ask(self.PORT, "POST", "/rules", body)[0], 401)                         # no login
@@ -1523,10 +1638,10 @@ class YourRules(unittest.TestCase):
         self.assertEqual((status, headers["Location"]), (303, "/rules?did=saved"))
         page = web("GET", "/rules?did=saved")[2]
         self.assertIn("Saved. Titles judged from the next run on follow these rules.", page)
-        self.assertIn("Saved on this page.", page)
+        self.assertIn("Saved on this page", page)
         self.assertIn("Nothing with &lt;script&gt; wolves.</textarea>", page)
         self.assertNotIn("<script> wolves", page)
-        self.assertIn("Go back to the built-in rules", page)
+        self.assertIn("Back to the built-in rules", page)
         c.run_once()                                                                             # the same Curator, not restarted
         self.assertEqual(claude.asked, ["Pip"])
         self.assertIn("kids list. Only puppet shows.\n\n# a line that starts with a hash is a line here Nothing with "
@@ -1544,13 +1659,13 @@ class YourRules(unittest.TestCase):
         c, claude = self.start({"Movies": [a_title("1", "Pip")], "Kids Movies": []}, POLICY_FILE=f.name)
         web = self.serve(c)
         page = web("GET", "/rules")[2]
-        self.assertIn("These come from the file", page)
+        self.assertIn("From the file", page)
         self.assertIn(">Only films\nabout boats.</textarea>", page)
         self.assertNotIn("Copy this file", page)
         self.assertEqual(c.policy_in_use(), ("Only films about boats.", "file"))
         self.assertEqual(web("POST", "/rules", "rules=Only+films+about+trains.")[0], 303)
         self.assertEqual(c.policy_in_use(), ("Only films about trains.", "page"))
-        self.assertIn("Go back to the file", web("GET", "/rules")[2])
+        self.assertIn("Back to the file", web("GET", "/rules")[2])
         with open(f.name, encoding="utf-8") as kept:
             self.assertIn("about boats", kept.read())                                            # the file is left as it is
         status, headers, _ = web("POST", "/rules/reset", "")
@@ -1591,17 +1706,17 @@ class YourRules(unittest.TestCase):
         status, _, page = web("POST", "/rules/try", "title=pip")                                 # fits two
         self.assertEqual(status, 200)
         self.assertIn("2 titles have “pip” in their name.", page)
-        self.assertEqual(page.count("Try this one"), 2)
+        self.assertEqual(page.count("Test this one"), 2)
         claude.answers["Pip at Sea"] = ("not-kids", "low")
         status, headers, _ = web("POST", "/rules/try", "title=at+sea")                           # part of one name
-        self.assertEqual((status, headers["Location"]), (303, "/rules#try"))
+        self.assertEqual((status, headers["Location"]), (303, "/rules#tried"))
         for _ in range(100):
             if c._job["ended"]:
                 break
             SLEEP(0.05)
         self.assertEqual(claude.asked.count("Pip at Sea"), 2)
         page = web("GET", "/rules")[2]
-        self.assertIn("Pip at Sea (2000)", page)
+        self.assertIn('Pip at Sea <span class="yr">2000</span>', page)
         self.assertIn("Not for kids, not sure", page)
         self.assertIn("Before: for kids. because of Pip at Sea", page)
         d = c.load("decisions.json", {})["key-Pip at Sea"]
@@ -1639,18 +1754,17 @@ class YourRules(unittest.TestCase):
         d["ghost"] = {**d["key-Ash"], "title": "Ghost"}    # judged once, no longer on the server
         c.save("decisions.json", d)
         web = self.serve(c)
-        self.assertNotIn("judged before your rules last changed", web("GET", "/rules")[2])
+        self.assertNotIn("titles judged before your last change", web("GET", "/rules")[2])
         self.assertEqual(web("POST", "/rules", "rules=Nothing+with+sand+or+trees.")[0], 303)
         c.run_once()
         self.assertEqual(len(claude.asked), 5)             # a rules change alone asks nothing again
         page = web("GET", "/rules")[2]
-        self.assertIn("4 titles were judged before your rules last changed", page)     # not Mine (labelled), Smoke (rated R), Ghost
-        self.assertIn("Judging them again costs less than a cent of your $1.00 monthly budget, at up to 2 a night, so about 2 nights",
-                      page)
+        self.assertIn('<div class="big">4</div><div class="cap">titles judged before your last change', page)  # not Mine (labelled), Smoke (rated R), Ghost
+        self.assertIn("Less than a cent of your $1.00 budget &middot; up to 2 a night, about 2 nights", page)
         self.assertEqual(ask(self.PORT, "POST", "/rules/again", "")[0], 401)
         status, headers, _ = web("POST", "/rules/again", "")
         self.assertEqual((status, headers["Location"]), (303, "/rules?did=again"))
-        self.assertIn("Judging again: 4 titles left", web("GET", "/rules")[2])
+        self.assertIn('Re-checking older answers</h3><div class="big">4</div>', web("GET", "/rules")[2])
         claude.answers.update({"Ash": ("not-kids", "high"), "Birch": ("not-kids", "low"), "Dune Buggy": ("not-kids", "high")})
         titles["Movies"].append(a_title("7", "Newcomer"))
         c.run_once()                                       # 2 of the 4, and the new title still gets its turn
@@ -1660,7 +1774,7 @@ class YourRules(unittest.TestCase):
         self.assertEqual((d["key-Ash"]["verdict"], d["key-Ash"]["was"]), ("not-kids", "kids"))
         self.assertTrue(d["key-Birch"]["left_out"])        # still not for kids: you stay unasked
         self.assertNotIn("was", d["key-Birch"])
-        self.assertIn("Judging again: 2 titles left", web("GET", "/rules")[2])
+        self.assertIn('Re-checking older answers</h3><div class="big">2</div>', web("GET", "/rules")[2])
         c.run_once()
         self.assertEqual(sorted(claude.asked[8:]), ["Cedar", "Dune Buggy"])
         d = c.load("decisions.json", {})
@@ -1669,16 +1783,16 @@ class YourRules(unittest.TestCase):
         c.run_once()
         self.assertEqual(len(claude.asked), 10)
         page = web("GET", "/rules")[2]
-        self.assertNotIn("Judging again", page)
-        self.assertNotIn("judged before your rules last changed", page)
-        self.assertIn("Changed by your new rules (2)", page)
+        self.assertNotIn("Re-checking older answers", page)
+        self.assertNotIn("titles judged before your last change", page)
+        self.assertIn("Changed by new rules <b>2</b>", page)
         self.assertIn("Stays in Kids until you choose", page)
         self.assertIn("Before: for kids.", page)
         # Stop ends it, and what was judged again keeps its answer; a new round starts its own list of changes
         self.older(c)
         web("POST", "/rules/again", "")
         self.assertIn("again", c.load("rules.json", {}))
-        self.assertNotIn("Changed by your new rules", web("GET", "/rules")[2])
+        self.assertNotIn("Changed by new rules", web("GET", "/rules")[2])
         status, headers, _ = web("POST", "/rules/again", "stop=1")
         self.assertEqual((status, headers["Location"]), (303, "/rules?did=stopped"))
         self.assertNotIn("again", c.load("rules.json", {}))
@@ -1714,9 +1828,9 @@ class YourRules(unittest.TestCase):
         out, let_in = c.caught(c.load("decisions.json", {}), c.load("overrides.json", {}))
         self.assertEqual(([k for k, _ in out], [k for k, _ in let_in]), (["a"], ["b"]))
         page = c.render_rules()
-        self.assertIn("A kids rating, but not for your kids (1)", page)
-        self.assertIn("No kids rating, but fine for your kids (1)", page)
-        self.assertIn("Old &lt;b&gt;Barn (1977)", page)
+        self.assertIn("Kids rating, kept out <b>1</b>", page)
+        self.assertIn("No kids rating, let in <b>1</b>", page)
+        self.assertIn('Old &lt;b&gt;Barn <span class="yr">1977</span>', page)
         self.assertIn("A frightening fire scene.", page)
         self.assertNotIn("By Rating", page)
         self.assertNotIn("Loose End", page)
@@ -1725,7 +1839,7 @@ class YourRules(unittest.TestCase):
         c = reloaded(**{**self.ENV, "JUDGE": "rules", "RULES_KIDS_RATINGS": "G,gb/U", "RULES_MIDDLE": "kids"})
         web = self.serve(c)
         page = web("GET", "/rules")[2]
-        self.assertIn("Curator is on the Simple rules", page)
+        self.assertIn("Simple rules</h2>", page)
         self.assertIn("G, gb/U", page)
         self.assertIn("These go to Kids.", page)
         self.assertIn("Rules in your own words", page)
@@ -1758,16 +1872,16 @@ class TmdbLinks(unittest.TestCase):
                                   "e": {**unsure, "title": "Ledger of Smoke", "library": "Music", "tmdb": "900003"}})
         page = c.render_page()
         self.assertIn('<a href="https://www.themoviedb.org/movie/900001" target="_blank" rel="noopener noreferrer" '
-                      'title="Open on TMDb">Balloon Day (2014)</a>', page)
+                      'title="Open on TMDb">Balloon Day</a> <span class="yr">2014</span>', page)
         self.assertIn('href="https://www.themoviedb.org/tv/900002"', page)
         self.assertEqual(page.count("themoviedb.org/"), 2)
         for plain in ("Pip", "Kite Club", "Ledger of Smoke"):
-            self.assertIn(f'<div class="ctitle">{plain} (2014)</div>', page)
+            self.assertIn(f'<div class="ctitle">{plain} <span class="yr">2014</span></div>', page)
         self.assertNotIn('9"><b>', page)
 
     def test_the_page_says_a_click_moves_the_title_only_when_moves_are_live(self):
         unsure = {"verdict": "kids", "confidence": "low", "reason": "r", "source": "m", "title": "Pip", "library": "Movies"}
-        for moves, says in (("preview", "Preview: nothing moves yet"), ("live", "straight away")):
+        for moves, says in (("preview", "Nothing moves until you go live"), ("live", "straight away")):
             c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", MOVES=moves)
             c.save("decisions.json", {"a": unsure})
             self.assertIn(says, c.render_page())
@@ -1924,7 +2038,7 @@ class Tools(unittest.TestCase):
         self.assertEqual(self.restarts, [])
         self.assertFalse(self.c._job["what"])
         page = self.page()
-        for part in ("Run now", "Try one title", "Restart Curator", "Going live", "Recent log"):
+        for part in ("Run now", "Test one title", "Restart Curator", "Going live", "Recent log"):
             self.assertIn(part, page)
         self.assertIn('href="/tools">Tools</a>', ask(self.PORT, "GET", "/", **self.AUTH)[2])
         self.assertEqual(ask(self.PORT, "GET", "/tools/run", **self.AUTH)[0], 404)       # a button never acts on a GET
@@ -2189,7 +2303,7 @@ class ParentTips(unittest.TestCase):
             self.assertIn("Kettle &lt;b&gt;Cove&lt;/b&gt;", page)
             for gone in ("Gentle Fields", "Ledger Hall", "never shown", "Thistle Hollow", "<i>storm"):
                 self.assertNotIn(gone, page)                    # no tip; not for kids; you said not for kids
-            self.assertIn("These tips are on this page only", page)                                 # tips are off
+            self.assertIn("Tips show on this page only", page)                                      # tips are off
             self.assertIn('href="/tips" aria-current="page"', page)
             self.assertIn("Write a tip", ask(self.PORT, "GET", "/tips?q=gentle", **self.AUTH)[2])  # any kids title
             self.assertEqual(ask(self.PORT, "POST", "/tips", "key=storm&do=none")[0], 401)          # no login
@@ -2205,14 +2319,14 @@ class ParentTips(unittest.TestCase):
             self.assertEqual((status, headers["Location"]), (303, "/tips?q=storm&did=saved"))
             self.assertEqual(c.load("tips.json", {})["storm"]["tip"], "The storm comes <late>. Sit close.")
             page = ask(self.PORT, "GET", "/tips?did=saved", **self.AUTH)[2]
-            self.assertIn("your tip", page)
+            self.assertIn(">Your tip</span>", page)
             self.assertIn("Your tip is kept from now on", page)
             self.assertIn("The storm comes &lt;late&gt;. Sit close.", page)
             self.assertIn("Back to Claude", page)
             self.assertIn("The storm comes &lt;late&gt;. Sit close.", ask(self.PORT, "GET", "/", **self.AUTH)[2])  # the decide page too
             self.assertEqual(post("key=storm&do=none")[0], 303)
             self.assertEqual(c.load("tips.json", {})["storm"]["tip"], "")
-            self.assertIn("no tip, your choice", ask(self.PORT, "GET", "/tips", **self.AUTH)[2])
+            self.assertIn("No tip, your choice", ask(self.PORT, "GET", "/tips", **self.AUTH)[2])
             self.assertEqual(post("key=storm&do=save&tip=" + urllib.parse.quote("The <i>storm</i> is loud."))[0], 303)
             self.assertEqual(c.load("tips.json", {}), {})                           # the judge's own words: not kept
             self.assertEqual(post("key=storm&do=save&tip=Mine")[0], 303)
@@ -2240,7 +2354,7 @@ class ParentTips(unittest.TestCase):
         self.assertIn("No tips yet. Claude writes them as it judges titles, which starts once Curator is live",
                       c.render_tips())
         c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", PARENT_NOTES="1")
-        self.assertIn("Each tip is at the top of its title's summary in Jellyfin", c.render_tips())
+        self.assertIn("Tips are also at the top of each title's summary in Jellyfin", c.render_tips())
 
     def test_the_weekly_email_lists_the_titles_new_in_kids(self):
         c = reloaded(JELLYFIN_URL="http://j", JELLYFIN_API_KEY="k", PAGE_URL="http://curator.example.com:8080/")
@@ -2265,17 +2379,28 @@ class ParentTips(unittest.TestCase):
 
 
 class Look(unittest.TestCase):
-    """The page shell: the menu and the figures that open a page move into its top panel."""
+    """The page shell: the menu that opens a page moves into its top bar, the figures beside its title."""
 
-    def test_the_menu_and_figures_move_into_the_top_panel(self):
-        menu = pk.nav([("/", "One"), ("/two", "Two")], "/")
+    def test_the_menu_goes_in_the_top_bar_and_the_figures_beside_the_title(self):
+        menu = pk.nav([("/", "One", 3), ("/two", "Two")], "/", more=[("/three", "Three")])
         html = pk.page("T", menu + pk.tiles([("Waiting", 2, pk.AMBER), ("Done", 0, pk.INK)]) + "<p>rest</p>")
         top, main = html.split("<main>", 1)
         self.assertIn('<nav class="nav"', top)
-        self.assertIn('<td data-alert style="--c:', top)          # amber blinks a few times
-        self.assertIn("<td data-off", top)                        # a zero is an unlit light
+        self.assertIn('aria-current="page">One<span class="count">3</span></a>', top)   # the number waiting
+        self.assertIn('<details class="more">', top)                                    # the rest, folded away
+        hero, body = main.split("</div><p>rest</p>", 1)[0], main.split('<div class="hero">', 1)[1]
+        self.assertIn('data-tone="amber"', hero)
+        self.assertIn("<td data-off", hero)                                             # a zero is greyed out
         self.assertEqual(main.count("<nav"), 0)
-        self.assertTrue(main.startswith("<p>rest</p>"))
+        self.assertIn("<p>rest</p>", body)
+
+    def test_a_notice_under_the_menu_keeps_the_figures_beside_the_title(self):
+        notice = pk.banner('<b>A newer version is out</b> <form method="post"><button>Dismiss</button></form>', "info")
+        html = pk.page("T", pk.nav([("/", "One")], "/") + notice + pk.tiles([("Waiting", 2, pk.AMBER)]) + "<p>rest</p>")
+        main = html.split("<main>", 1)[1]
+        hero, body = main.split('<div class="hero">', 1)[1].split("</div>", 1)[1].split(notice, 1)
+        self.assertIn('class="tiles"', main.split(notice, 1)[0])                         # the figures stay up top
+        self.assertTrue(body.startswith("<p>rest</p>"))                                 # the notice opens the body
 
     def test_only_what_opens_the_page_moves(self):
         html = pk.page("T", "<p>first</p>" + pk.nav([("/", "One")], "/"))
@@ -2283,14 +2408,23 @@ class Look(unittest.TestCase):
         self.assertNotIn("<nav", top)
         self.assertIn("<nav", main)
 
+    def test_a_setups_steps_stay_under_the_title(self):
+        html = pk.page("T", '<nav class="nav steps" aria-label="Steps"><a href="/">One</a></nav><p>rest</p>')
+        top, main = html.split("<main>", 1)
+        self.assertNotIn("<nav", top)
+        self.assertLess(main.index("<h1>"), main.index('<nav class="nav steps"'))
+
     def test_the_font_stacks_fit_in_a_style_attribute(self):
         self.assertNotIn('"', pk.FONT + pk.LABEL)                # they go inside style="..."
         self.assertIn(f'font-family:{pk.LABEL}', pk.section("Heading"))
 
-    def test_a_page_that_reloads_itself_does_not_blink_each_time(self):
-        once_more = pk.page("T", "", refresh="5").count(pk.NO_BLINK) - pk.page("T", "").count(pk.NO_BLINK)
-        self.assertEqual(once_more, 1)                            # the reduced-motion rule reads the same
-        self.assertIn("!important", pk.NO_BLINK)                # the blinking rule is more specific than this one
+    def test_the_fonts_come_with_the_app_and_nothing_else_is_served(self):
+        for name in pk.FONT_FILES:
+            self.assertEqual(pk.font(name)[:4], b"wOF2")
+            self.assertIn(f"url(/fonts/{name})", pk.PAGE_CSS)
+        for bad in ("../pagekit.py", "OFL-Figtree.txt", "", "figtree.woff2/.."):
+            self.assertIsNone(pk.font(bad))
+        self.assertNotIn("http", pk.PAGE_CSS.replace("http://www.w3.org/2000/svg", ""))   # nothing from elsewhere
 
     def test_a_mail_keeps_its_figures_as_a_plain_strip(self):
         html = pk.email_html("Week", "Sunday", pk.tiles([("Waiting", 2, pk.AMBER), ("Done", 0, pk.INK)]))
@@ -2299,12 +2433,13 @@ class Look(unittest.TestCase):
         self.assertNotIn("data-alert", html)
         self.assertIn(f"color:{pk.AMBER}", html)
 
-    def test_the_tools_page_shows_its_figures_in_the_top_panel(self):
+    def test_the_tools_page_shows_its_figures_beside_its_title(self):
         c = reloaded(PAGE_PASSWORD="pw", PAGE_USER="curator", JUDGE="rules")
         try:
-            top = c.render_tools().split("<main>", 1)[0]
-            self.assertIn('<table class="tiles"', top)
-            self.assertIn("Waiting for you", top)
+            hero = c.render_tools().split('<div class="hero">', 1)[1].split("</div></main>")[0]
+            hero = hero[:hero.index('<p class="why">')]
+            self.assertIn('<table class="tiles"', hero)
+            self.assertIn("Waiting for you", hero)
         finally:
             importlib.reload(curator)
 

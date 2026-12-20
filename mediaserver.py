@@ -15,6 +15,7 @@ Labels are Plex labels, and tags on Jellyfin and Emby. Standard library only.
 """
 import itertools
 import json
+import re
 import ssl
 import time
 import urllib.error
@@ -52,6 +53,44 @@ def http_json(url, method="GET", headers=None, timeout=60, body=None, tries=3):
                 time.sleep(5 * (attempt + 1))
                 continue
             raise
+
+
+POSTER_W, POSTER_H = 240, 360         # twice the size a page shows, for sharp posters on a phone
+POSTER_MAX = 2_000_000                  # bytes: a poster this small never needs more
+POSTER_TIMEOUT = 15
+
+
+class _Refuse(urllib.request.HTTPRedirectHandler):
+    """A poster request carries the server's key in its headers; a redirect would hand it to another address."""
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, f"redirected to another address ({code}); not followed",
+                                     headers, fp)
+
+
+NO_REDIRECTS = urllib.request.build_opener(_Refuse)
+
+
+def fetch_image(url, headers):
+    """An image's bytes: one try, a short timeout, and refused when it is too big or isn't a JPEG, PNG or WebP
+    (a server's error page is not a picture)."""
+    with NO_REDIRECTS.open(urllib.request.Request(url, headers=headers), timeout=POSTER_TIMEOUT) as r:
+        data = r.read(POSTER_MAX + 1)
+    if len(data) > POSTER_MAX:
+        raise ValueError(f"poster larger than {POSTER_MAX} bytes")
+    if not image_type(data):
+        raise ValueError("not a JPEG, PNG or WebP image")
+    return data
+
+
+def image_type(data):
+    """The content type of a JPEG, PNG or WebP image's bytes, or None for anything else."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 class Plex:
@@ -96,7 +135,7 @@ class Plex:
         return {"id": rk, "key": meta.get("guid") or f"rk:{rk}", "title": meta.get("title"), "year": meta.get("year"),
                 "rating": meta.get("contentRating"), "genres": [t["tag"] for t in meta.get("Genre") or []],
                 "studio": meta.get("studio"), "summary": meta.get("summary"),
-                "labels": [t["tag"] for t in meta.get("Label") or []], "ids": ids}
+                "labels": [t["tag"] for t in meta.get("Label") or []], "ids": ids, "thumb": meta.get("thumb")}
 
     def libraries(self):
         return {s["title"]: s["key"] for s in self.call("/library/sections").get("Directory") or []}
@@ -215,6 +254,15 @@ class Plex:
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.read()
 
+    POSTER = re.compile(r"/library/metadata/\d+/thumb(/\d+)?")
+
+    def poster(self, thumb):
+        """A title's poster, made small by Plex itself; None for an address that isn't a poster's."""
+        if not isinstance(thumb, str) or not self.POSTER.fullmatch(thumb):
+            return None
+        return fetch_image(f"{self.url}/photo/:/transcode?" + urllib.parse.urlencode(
+            {"width": POSTER_W, "height": POSTER_H, "minSize": 1, "upscale": 1, "url": thumb}), {"X-Plex-Token": self.token})
+
 
 class Jellyfin:
     kind, name = "jellyfin", "Jellyfin"
@@ -250,10 +298,12 @@ class Jellyfin:
         prefer = ("tvdb", "tmdb", "imdb") if kind == "tv" else ("tmdb", "imdb", "tvdb")
         key = next((f"{kind}:{s}:{ids[s]}" for s in prefer if ids.get(s)), f"{self.kind}:{it['Id']}")
         studios = [s.get("Name") for s in it.get("Studios") or [] if s.get("Name")]
+        tag = (it.get("ImageTags") or {}).get("Primary")
         return {"id": it["Id"], "key": key, "title": it.get("Name"), "year": it.get("ProductionYear"),
                 "rating": it.get("OfficialRating"), "genres": list(it.get("Genres") or []),
                 "studio": studios[0] if studios else None, "summary": it.get("Overview"),
-                "labels": self._tags(it), "ids": ids}
+                "labels": self._tags(it), "ids": ids,
+                "thumb": f"/Items/{it['Id']}/Images/Primary?" + urllib.parse.urlencode({"tag": tag}) if tag else None}
 
     def libraries(self):
         return {f["Name"]: f["ItemId"] for f in self.call("/Library/VirtualFolders") if f.get("ItemId")}
@@ -383,6 +433,15 @@ class Jellyfin:
         req = urllib.request.Request(self.url + path, headers=self._headers())
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.read()
+
+    POSTER = re.compile(r"/Items/[0-9A-Za-z-]{1,64}/Images/Primary\?tag=[0-9A-Za-z]{1,64}")
+
+    def poster(self, thumb):
+        """A title's poster, made small by the server itself; None for an address that isn't a poster's."""
+        if not isinstance(thumb, str) or not self.POSTER.fullmatch(thumb):
+            return None
+        return fetch_image(f"{self.url}{thumb}&" + urllib.parse.urlencode(
+            {"maxWidth": POSTER_W, "maxHeight": POSTER_H, "quality": 85}), self._headers())
 
 
 class Emby(Jellyfin):

@@ -3,6 +3,42 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.11.0
+
+A new look for every page: a dark theme with title posters, a menu bar along the top, and much less text.
+Upgrading is optional; nothing needs to be done by hand, and your settings, labels and rules are kept.
+
+**Added**
+- **Posters** on every title card (Review, Library, Parent tips, Family rules and Age groups). Curator
+  fetches each one through your media server, at most four at a time and with a short timeout, and keeps a
+  small copy in its data folder; your browser never gets the server's key, and a poster request that the
+  server redirects elsewhere is not followed. A title without a poster shows its rating instead. A full nightly
+  run clears out the posters of titles that are gone.
+- **A menu bar** at the top of every page, with the count of titles waiting on **Review**, **Find a title**
+  on the right, and the pages used less often (Tools, Settings, Updates) under the ☰ button.
+- Two open-licence fonts, Figtree and Source Serif 4 (SIL Open Font Licence, in `fonts/`), served by Curator
+  itself, so the pages fetch nothing from elsewhere.
+
+**Changed**
+- Pages have shorter names: **Review** (was To decide), **Library** (Labelled titles), **Family rules**
+  (Your rules), **Tools** and **Settings**. The two kinds of waiting title are **Flagged in Kids** and
+  **Undecided**.
+- The Review page leads with the count and three figures (for kids, not for kids, moved), a preview banner
+  with **Go live**, and jump links to each list. Recent decisions are compact, each with **Undo**.
+- The Family rules page puts the rules box beside **Test a title** and **Re-check older answers**, and the
+  titles where the rules beat the rating sit under tabs. The Age groups page uses tabs too.
+- Explanations are shorter on every page; a parent tip folds away under its card.
+- The weekly email names the Review page: the subject says "to review" and the button **Review now**.
+- The log says `family rules page:` where it said `your rules page:`.
+
+**Tests**
+- Unit tests for the poster route (fetched once behind the login and kept, a bad name refused, a failed fetch
+  showing a plain picture without retrying for a day, unused posters cleared), the Plex, Jellyfin and Emby
+  poster addresses (only poster addresses fetched, a non-image or oversized answer refused), a run keeping
+  and dropping a title's poster address, two requests for one poster at once, a poster asked for after a
+  restart, a redirect not followed with the key, the figures staying beside the title under the update notice,
+  and the page fonts served without a login.
+
 ## 1.10.0
 
 The Age groups page now says what to do on each child's account and shows where a rating gets a title's age

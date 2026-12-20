@@ -11,22 +11,23 @@ Each night, for movies and then for shows:
 - Kids decisions: every title gets one label, ai-kids or ai-not-kids. Who decides is JUDGE: claude (Claude,
   following the rules file, within MONTHLY_BUDGET_USD), llm (a model you run) or rules (ratings and genres,
   no model). Only public facts about a title are sent to a model; each answer is kept in decisions.json and
-  asked again only when those facts change. Unsure titles wait on the decide page. Your own kids / not-kids
+  asked again only when those facts change. Unsure titles wait on the Review page. Your own kids / not-kids
   labels always win.
 - Moves: Radarr / Sonarr move titles whose decision changed between the main folder and the kids folder.
   MOVES=live|preview, at most MAX_MOVES_PER_RUN a night. Out of a kids folder only by your label or an adult
-  rating: any other title there judged not-kids stays and waits on the decide page (`held`).
+  rating: any other title there judged not-kids stays and waits on the Review page (`held`).
 - The logo check (check_logos, needs Claude): a title logo that names another title is replaced from the
   server's choices. LOGO_CHECK=live|preview|off.
 - Plex only: the leak sweep, and Most Watched collections ranked from Tautulli's history by the number of
   different days a title was watched.
-Once a week an email sums up the week, with a link to the decide page.
+Once a week an email sums up the week, with a link to the Review page.
 
 MODE=preview (the default) lists what would happen and changes nothing. `python curator.py --once` runs now.
 """
 
 import base64
 import collections
+import contextlib
 import datetime as dt
 import hashlib
 import hmac
@@ -36,6 +37,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
@@ -56,7 +58,7 @@ import updates         # the daily update check and the Updates page
 from mediaserver import http_json
 from pagekit import esc
 
-VERSION = "1.10.0"     # the release this is; the release workflow refuses a tag that doesn't match it
+VERSION = "1.11.0"     # the release this is; the release workflow refuses a tag that doesn't match it
 
 # ---------------------------------------------------------------- settings
 
@@ -126,7 +128,7 @@ CLAUDE_URL_TIMEOUT = int(ENV.get("CLAUDE_URL_TIMEOUT", "300"))   # seconds for o
 # claude: Claude, through the Anthropic API (needs ANTHROPIC_API_KEY; costs a little).
 # llm:    another model through an OpenAI-compatible address, such as Ollama or LM Studio on your own machine
 #         (LLM_URL like http://ollama.example.com:11434/v1, LLM_MODEL, and LLM_KEY if the service wants one).
-# rules:  no model at all: the rating and genres decide, and what they can't settle waits on the decide page.
+# rules:  no model at all: the rating and genres decide, and what they can't settle waits on the Review page.
 JUDGE = ENV.get("JUDGE", "claude").strip().lower() or "claude"
 if JUDGE not in ("claude", "llm", "rules"):
     sys.exit(f"JUDGE={JUDGE!r} isn't one of claude, llm, rules")
@@ -145,7 +147,7 @@ JUDGE_MODEL = {"claude": MODEL, "llm": LLM_MODEL or "llm", "rules": "rules"}[JUD
 WHO = {"claude": "Claude", "llm": "the model", "rules": "the rules"}[JUDGE]             # for the log and the pages
 # Rules: a title with one of RULES_KIDS_GENRES and one of RULES_KIDS_RATINGS is kids; with neither it is not.
 # One with a kids genre but another rating (PG, TV-PG, unrated) follows RULES_MIDDLE: ask (it waits on the
-# decide page, kept out until you choose), kids or not-kids.
+# Review page, kept out until you choose), kids or not-kids.
 RULES_KIDS_RATINGS = {r.strip() for r in ENV.get("RULES_KIDS_RATINGS", "G,TV-Y,TV-Y7,TV-Y7-FV,TV-G").split(",") if r.strip()}
 RULES_KIDS_GENRES = {g.strip().lower() for g in ENV.get("RULES_KIDS_GENRES", "Animation,Family,Children,Kids").split(",") if g.strip()}
 RULES_MIDDLE = ENV.get("RULES_MIDDLE", "ask").strip().lower()
@@ -176,7 +178,7 @@ REPORT_DAY = int(ENV.get("REPORT_WEEKDAY", "6"))      # Monday=0 ... Sunday=6
 TZ = ZoneInfo(ENV.get("TZ", "UTC"))
 DATA = ENV.get("DATA_DIR", "/data")
 
-# The decide page. PAGE_URL is its address as you open it, for the link in the weekly email. With
+# The Review page. PAGE_URL is its address as you open it, for the link in the weekly email. With
 # PAGE_PASSWORD set, the page asks for that login (HTTP Basic); without one it asks for a code from the log.
 # A password saved on the setup page is kept as a hash (PAGE_PASSWORD_HASH) and takes the place of PAGE_PASSWORD.
 # /health and /metrics stay open: they show only counts and change nothing. The pages answer to an IP
@@ -267,7 +269,7 @@ def group_for(min_age):
 
 # ---- the instructions Claude gets: a fixed frame around your family's own rules
 # AUDIENCE is the one thing Claude is told about the children, e.g. "ages 3 and 6". The family's rules say what
-# counts as a kids title, what doesn't, with example titles. They are written on the Your rules page (kept in
+# counts as a kids title, what doesn't, with example titles. They are written on the Family rules page (kept in
 # policy.txt in the data folder), or in a text file at POLICY_FILE, where blank lines separate paragraphs, lines
 # inside a paragraph are joined, and lines starting with # are ignored. The page's copy wins over the file;
 # with neither, DEFAULT_POLICY is used. They are read again at every run, so a change needs no restart.
@@ -1059,7 +1061,7 @@ JUDGED_NOW = set()         # the titles the run in progress, or the last one, go
 
 def rules_for_run():
     """(the rules this run judges by, what rules.json says of them). A change since the last run, on the page or
-    in the file, is noted with its time: the Your rules page offers to judge the earlier titles again. A rules
+    in the file, is noted with its time: the Family rules page offers to judge the earlier titles again. A rules
     file that can't be read fails the run, as it stops Curator at the start."""
     try:
         policy, _ = policy_in_use()
@@ -1102,13 +1104,13 @@ def again_room(budget):
 
 def close_rules(decisions, overrides, seen, again_since, again_done):
     """After a full run: remember which judged titles the run no longer found (they can't be judged again, so
-    the Your rules page leaves them out of its count), and end "judge again" once nothing is left of it."""
+    the Family rules page leaves them out of its count), and end "judge again" once nothing is left of it."""
     state = load("rules.json", {})
     was = dict(state)
     state["gone"] = sorted(k for k, d in decisions.items() if not k.isdigit() and d.get("library") and k not in seen)
     if again_since:
         left = len(judged_by_earlier_rules(decisions, overrides, again_since, state["gone"]))
-        log(f"your rules: {again_done} titles judged again" + (f"; {left} more wait for the next runs" if left
+        log(f"family rules: {again_done} titles judged again" + (f"; {left} more wait for the next runs" if left
                                                                else "; every title has now been judged by them"))
         if not left:
             state.pop("again", None)
@@ -1117,7 +1119,7 @@ def close_rules(decisions, overrides, seen, again_since, again_done):
 
 
 RULES_FIELDS = ("verdict", "confidence", "min_age")    # a rules decision is made again when one of these would differ
-CARD_GENRES = 4          # genres kept with a decision, for its card on the decide page
+CARD_GENRES = 4          # genres kept with a decision, for its card on the Review page
 
 
 def rules_verdict(facts):
@@ -1381,7 +1383,7 @@ def run_once():
         log(f"age groups are on: decisions.json was copied to {backup} first")
     policy, rules = rules_for_run()
     prompt = system_prompt(decisions, overrides, build_prompt(policy))  # instructions + your labeled titles as examples
-    # "Judge again" on the Your rules page: titles a model judged before then are asked again, a share a night
+    # "Judge again" on the Family rules page: titles a model judged before then are asked again, a share a night
     again_since = (dt.datetime.fromisoformat(rules["again"]) if rules.get("again") and MODE == "live" and JUDGE != "rules"
                    else None)
     again_done = 0
@@ -1394,7 +1396,7 @@ def run_once():
     preview = []
     seen = set()
     every_library = True         # False once a group is skipped: then `seen` is not the whole server
-    # What this run found, for the tally on the decide page (status.json)
+    # What this run found, for the tally on the Review page (status.json)
     found = {"looked": 0, "kids": 0, "not_kids": 0, "unjudged": 0, "to_kids": 0, "to_main": 0, "stuck": 0}
 
     for g in GROUPS:
@@ -1443,7 +1445,7 @@ def run_once():
                 # stand, and new titles keep their share of the night and of the month's budget.
                 judge_again = (bool(again_since) and bool(d) and not override and d.get("source") not in ("rating", "rules")
                                and judged_before(d, again_since) and again_room(budget))
-                # One title asked for by name (Try on the Your rules and Tools pages, --only) is always judged anew.
+                # One title asked for by name (Test on the Family rules and Tools pages, --only) is always judged anew.
                 if (not d or d.get("hash") != h or needs_note or by_rules or needs_age or rules_changed or judge_again
                         or bool(ONLY)):
                     old = d
@@ -1467,7 +1469,7 @@ def run_once():
                             if judge_again:
                                 again_done += 1
                                 if old["verdict"] != d["verdict"]:
-                                    d["was"] = old["verdict"]   # for the Your rules page's list of what changed
+                                    d["was"] = old["verdict"]   # for the Family rules page's list of what changed
                         decisions[key] = d
                         JUDGED_NOW.add(key)
                         if d["source"] != "rating":
@@ -1476,10 +1478,14 @@ def run_once():
                                 + (f" | note: {d['parent_note']}" if d.get("parent_note") else ""))
                     else:
                         d = old   # couldn't ask (limit reached or preview): keep any earlier decision for now
-                if d:      # for the decide page's cards: its link, and what a parent looks for first
+                if d:      # for the Review page's cards: its link, and what a parent looks for first
                     if t["ids"].get("tmdb"):
                         d["tmdb"] = str(t["ids"]["tmdb"])
                     d.update(rating=facts["rating"], genres=list(facts["genres"] or [])[:CARD_GENRES], in_kids=where == "kids")
+                    if t.get("thumb"):      # the poster the pages show
+                        d["thumb"] = t["thumb"]
+                    else:
+                        d.pop("thumb", None)
 
                 is_kids = final_is_kids(override, d)
                 # You put it in kids but Claude had said not-kids, so it has no tip: ask for just the tip, once.
@@ -1589,6 +1595,8 @@ def run_once():
         for k in [k for k in decisions if k.isdigit()]:
             decisions.pop(k)
         save("decisions.json", decisions)
+        if every_library:
+            prune_posters(decisions)
 
     if not ONLY and client and JUDGE == "claude":   # last, so kids decisions get the night's Claude budget first;
         # Claude standing in for a model (LLM_FALLBACK) judges titles only, as the startup log says
@@ -1619,7 +1627,7 @@ def run_once():
 
 
 
-# ---------------------------------------------------------------- decide page (port 8080)
+# ---------------------------------------------------------------- Review page (port 8080)
 # Lists the unsure calls you haven't settled. A button puts your 'kids' / 'not-kids' label on the title in
 # Plex, exactly as if you'd added it by hand, so the next nightly run moves it and uses it as an example.
 
@@ -1747,24 +1755,39 @@ def apply_now(key, d, label, found):
 
 
 PAGE_CSS = """
-.intro{color:#454e57;max-width:620px;margin:0 0 24px}
+.intro,.why{color:var(--muted);max-width:68ch;margin:0 0 14px;font-size:14.5px}
+.runnote{color:var(--muted);font-size:14px;margin:-12px 0 20px}
 .card{transition:opacity .3s}.card.gone{opacity:0}
-.tip{margin-top:6px;font-size:14px;color:#454e57}
-.ctitle a{text-decoration:underline;text-decoration-color:#9aa6b1;text-underline-offset:3px}
-.cact form[action=decide]{flex:1}.cact form[action=decide] button{width:100%}
-.cact button{min-height:44px}
-.cerr{color:#bf3a1f;font-size:14px;margin-top:8px}
+.ctitle .yr{font-family:Figtree,system-ui,sans-serif;font-weight:500;font-size:15px;color:var(--faint);margin-left:4px}
+.rt{display:inline-block;border:1px solid var(--line2);border-radius:5px;padding:0 6px;margin-right:8px;font-weight:700;
+  font-size:12px;color:var(--text);line-height:19px}
+.where{color:var(--faint)}
+details.tip{margin:8px 0 0;font-size:14px;color:var(--muted)}
+details.tip summary{color:var(--amber);list-style:none;display:inline-block}details.tip summary::-webkit-details-marker{display:none}
+details.tip summary::after{content:" +";font-weight:700}details.tip[open] summary::after{content:" \u2212"}
+details.tip[open] summary{margin-bottom:2px}
+.cerr{color:var(--coral);font-size:14px;margin-top:8px}
 .find{display:flex;gap:8px;max-width:560px;margin:0 0 24px}
-.find input{flex:1;min-width:0;font:inherit;padding:8px 10px;border:1px solid #cbd2d8;border-radius:4px}
-.find input,.find button{min-height:44px}
+.find input{flex:1;min-width:0;min-height:44px}
 .more{margin:16px 0 0}
-.cbadges{display:flex;flex-wrap:wrap;gap:2px 14px}
-.tally{max-width:620px;margin:0 0 24px}
-.cact button.guess{border-color:#1f262d;box-shadow:inset 0 0 0 1px #1f262d}
-.rest{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 20px;font-size:14.5px;color:#454e57}
-.rest form{margin:0}.rest button{min-height:44px}
-details.week{margin:0 0 20px}details.week summary{font-size:15px;padding:10px 0}
-details.week .intro{margin:4px 0 16px}
+.banner.preview{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px}
+.chips a{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 15px;border-radius:999px;background:var(--surface);
+  border:1px solid var(--line);color:var(--soft);font-weight:600;font-size:14px;text-decoration:none}
+.chips a span{color:var(--faint)}.chips a:hover{border-color:var(--line2);color:var(--text)}
+.rest{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:0 0 14px;font-size:14px;color:var(--muted)}
+.rest form{margin:0}
+details.week{margin:36px 0 0;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:0 20px}
+details.week summary{display:flex;justify-content:space-between;padding:16px 0;color:var(--text);font-weight:700;list-style:none}
+details.week summary::-webkit-details-marker{display:none}details.week summary span{color:var(--faint)}
+details.week .cards{border:0;border-top:1px solid var(--line);border-radius:0;margin:0 -20px;background:none}
+details.week .why{margin:0 0 12px}
+.recent{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 0}
+.recent>div{display:grid;grid-template-columns:auto auto;gap:0 14px;align-items:center;background:var(--surface);
+  border:1px solid var(--line);border-radius:12px;padding:10px 10px 10px 16px}
+.recent b{font-family:'Source Serif 4',Georgia,serif;font-weight:600;font-size:16px}
+.recent span{grid-row:2;color:var(--muted);font-size:13px}
+.recent form{grid-row:1/3;grid-column:2;margin:0}.recent button{min-height:34px;padding:0 14px;font-size:13.5px}
 """
 
 # A decided card fades out; focus moves to the next card's first button (or the count, when none is left), so a
@@ -1786,8 +1809,10 @@ document.addEventListener('submit', async e => {
   card.classList.add('gone'); setTimeout(() => { card.remove();
     const n = [...document.querySelectorAll('.card')].filter(c => c.querySelector('form[action=decide]')).length, c = document.getElementById('count');
     const of = c.dataset.of;
-    c.textContent = n ? n + (of ? ' of ' + of : '') + (n == 1 ? ' title is' : ' titles are') + ' waiting for your decision'
+    c.textContent = n ? n + (n == 1 ? ' title needs' : ' titles need') + ' you.' + (of ? ' The rest of ' + of + ' are sorted.' : '')
       : of ? 'All ' + of + ' titles are sorted.' : 'Every title has been sorted.';
+    const badge = document.querySelector('.top .nav a[aria-current] .count');
+    if (badge) { if (n) badge.textContent = n; else badge.remove(); }
     const to = next && next.querySelector('button:not([disabled])');
     if (to) to.focus(); else { c.tabIndex = -1; c.focus(); }
   }, 300);
@@ -1798,12 +1823,136 @@ document.addEventListener('submit', async e => {
 GUESS = {"claude": "Claude's guess", "llm": "The model's guess", "rules": "Until you choose"}[JUDGE]
 
 
+# ---- posters: each title's poster, fetched from the media server the first time a page shows it and kept in
+# DATA/posters, so a page never waits on the server twice. A file's name is a hash of the title and its poster's
+# address, so a new poster on the server is a new file; a full run deletes the files no title uses any more.
+POSTERS = os.path.join(DATA, "posters")
+POSTER_NAME = re.compile(r"[0-9a-f]{24}")
+POSTER_RETRY = 86400        # seconds before a poster that couldn't be fetched is asked for again
+POSTER_SRC = {}             # file name -> the poster's address on the server, for the posters a page has listed
+POSTER_REBUILT = [0.0]      # when POSTER_SRC was last filled from decisions.json for a name it didn't know
+POSTER_LOGGED = [0.0, 0]    # when a failed fetch was last logged, and how many failed since without a line
+POSTER_FETCHES = threading.BoundedSemaphore(4)    # a page of 50 posters asks the server 4 at a time
+POSTER_PLACEHOLDER = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 180"><defs><linearGradient id="g" x1="0" '
+                      'y1="0" x2="0" y2="1"><stop offset="0" stop-color="#26304a"/><stop offset="1" stop-color="#171e30"/>'
+                      '</linearGradient></defs><rect width="120" height="180" fill="url(#g)"/><g fill="none" stroke="#4a5778" '
+                      'stroke-width="5" stroke-linejoin="round"><rect x="38" y="66" width="44" height="48" rx="5"/>'
+                      '<path d="M38 80h44M38 100h44"/></g></svg>')
+
+
+def poster_file(key, thumb):
+    return hashlib.sha256(f"{key}|{thumb}".encode()).hexdigest()[:24]
+
+
+def poster(key, d):
+    """A card's poster: the picture, or, for a title the last run found no poster for, its rating in a box."""
+    if not d.get("thumb"):
+        rating = d.get("rating")
+        return f'<div class="poster none">{esc("NR" if rating in (None, "", "unrated") else rating)}</div>'
+    name = poster_file(key, d["thumb"])
+    if len(POSTER_SRC) > 20000:     # a bound on memory; a poster not yet saved shows the plain picture until next time
+        POSTER_SRC.clear()
+    POSTER_SRC[name] = d["thumb"]
+    return f'<img src="/poster/{name}" alt="" loading="lazy" decoding="async" width="64" height="96">'
+
+
+def fetch_poster(thumb):
+    """The poster's bytes from the media server (the demo puts its own pictures here)."""
+    return SERVER.poster(thumb) if SERVER else None
+
+
+def poster_bytes(name):
+    """(bytes, content type) of a poster for its file name; (None, ...) for the plain picture when there is
+    none or it can't be fetched now. A poster that failed is asked for again after a day."""
+    path = os.path.join(POSTERS, name)
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        return data, mediaserver.image_type(data) or "application/octet-stream"
+    except FileNotFoundError:
+        pass
+    thumb = POSTER_SRC.get(name)
+    if thumb is None and time.time() - POSTER_REBUILT[0] > 60:
+        # Not listed since Curator started (a page left open over a restart): look it up, once a minute at most.
+        POSTER_REBUILT[0] = time.time()
+        for k, d in load("decisions.json", {}).items():
+            if d.get("thumb") and poster_file(k, d["thumb"]) == name:
+                thumb = POSTER_SRC[name] = d["thumb"]
+                break
+    try:
+        if thumb is None or time.time() - os.path.getmtime(path + ".none") < POSTER_RETRY:
+            return None, "image/svg+xml"
+    except FileNotFoundError:
+        pass
+    tmp = None
+    try:
+        with POSTER_FETCHES:
+            data = fetch_poster(thumb)
+        if not data:
+            raise ValueError("no poster at that address")
+        os.makedirs(POSTERS, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=POSTERS, suffix=".tmp")     # its own file: two requests may fetch one poster
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+        return data, mediaserver.image_type(data) or "image/jpeg"
+    except Exception as e:
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+        POSTER_LOGGED[1] += 1
+        if time.time() - POSTER_LOGGED[0] > 60:     # a server that's down fails every poster: one line a minute
+            more = POSTER_LOGGED[1] - 1
+            log(f"poster not fetched ({thumb[:80]}): {type(e).__name__}: {e}"
+                + (f" (and {more} more since the last line)" if more else "")
+                + "; the page shows a plain picture, and Curator tries again in a day")
+            POSTER_LOGGED[:] = [time.time(), 0]
+        try:
+            os.makedirs(POSTERS, exist_ok=True)
+            open(path + ".none", "w").close()
+        except OSError:
+            pass
+        return None, "image/svg+xml"
+
+
+def prune_posters(decisions):
+    """Delete the saved posters (and the notes of ones that failed) that no title in `decisions` uses."""
+    keep = {poster_file(k, d["thumb"]) for k, d in decisions.items() if d.get("thumb")}
+    try:
+        names = os.listdir(POSTERS)
+    except FileNotFoundError:
+        return
+    gone = 0
+    for n in names:
+        if n.split(".")[0] not in keep:
+            try:
+                os.remove(os.path.join(POSTERS, n))
+                gone += 1
+            except OSError:
+                pass
+    if gone:
+        log(f"posters: deleted {gone} no title uses any more")
+
+
 def title_link(d):
-    """The title's name, linked to its TMDb page when the id is known. The link opens in a new tab, so the list
-    and its buttons stay where they are."""
+    """The title's name, linked to its TMDb page when the id is known, and its year. The link opens in a new tab,
+    so the list and its buttons stay where they are."""
     link = tmdb_link(d)
-    return (f'<a href="{esc(link)}" target="_blank" rel="noopener noreferrer" title="Open on TMDb">{esc(title_of(d))}</a>'
-            if link else esc(title_of(d)))
+    name = esc((d.get("title") or "").removesuffix(f" ({d.get('year')})"))
+    year = f' <span class="yr">{esc(d["year"])}</span>' if d.get("year") else ""
+    return (f'<a href="{esc(link)}" target="_blank" rel="noopener noreferrer" title="Open on TMDb">{name}</a>{year}'
+            if link else name + year)
+
+
+def title_name(d):
+    """The title's name and its year, without a link."""
+    name = esc((d.get("title") or "").removesuffix(f" ({d.get('year')})"))
+    return name + (f' <span class="yr">{esc(d["year"])}</span>' if d.get("year") else "")
+
+
+def media_card(key, d, link=False, **kw):
+    """A title's card: its poster, name and year, and the rating and genres a run kept with it."""
+    return pk.card(title_link(d) if link else title_name(d), card_facts(d), art=poster(key, d), **kw)
 
 
 def label_form(key, label, text, extra="", cls=""):
@@ -1817,22 +1966,23 @@ def label_form(key, label, text, extra="", cls=""):
             f'<input type="hidden" name="label" value="{label}">{extra}<button{attrs}>{text}</button></form>')
 
 
-def card_facts(d):
-    """A card's grey line: the rating and genres a run kept with the decision. One from before 1.7 has none
-    until the next run, and shows its library as it did."""
+def card_facts(d, where=False):
+    """A card's grey line: the rating, in a box, and the genres a run kept with the decision; `where` adds the
+    library the title is in now. One from before 1.7 has no rating until the next run, and shows its library."""
     if "rating" not in d:
         return esc(d["library"])
-    rating = "Not rated" if d["rating"] == "unrated" else d["rating"]
-    return esc(" \u00b7 ".join([rating] + ([", ".join(d.get("genres") or [])] if d.get("genres") else [])))
+    rating = "NR" if d["rating"] in ("unrated", "", None) else d["rating"]
+    out = f'<span class="rt">{esc(rating)}</span>' + esc(", ".join(d.get("genres") or []))
+    return out + (f' <span class="where">&middot; {esc(now_in(d))}</span>' if where and now_in(d) else "")
 
 
 def now_in(d):
-    """A badge with the library the title is in now. While it waits, an unsure title sits where the guess
+    """The library the title is in now ("" when unknown). While it waits, an unsure title sits where the guess
     says, so one guessed for kids may already be in Kids."""
     g = next((g for g in GROUPS if g["main"] == d.get("library")), None)
     if "in_kids" not in d or not g:
         return ""
-    return pk.badge(f"Now in {g['kids'] if d['in_kids'] else g['main']}", pk.AMBER if d["in_kids"] else pk.GREY)
+    return f"In {g['kids'] if d['in_kids'] else g['main']}"
 
 
 def guess_text(d):
@@ -1841,10 +1991,15 @@ def guess_text(d):
     return ("for kids" + age) if k else "not for kids"
 
 
-def find_form(q=""):
-    return ('<form class="find" method="get" action="/find" role="search">'
-            f'<input type="search" name="q" value="{esc(q)}" maxlength="{FIND_MAX}" aria-label="Find a title" '
-            'placeholder="Find any title to label it yourself"><button>Find</button></form>')
+def verdict(d, extra=""):
+    """The judge's answer as a coloured tag: green for kids (with the age group), red not for kids."""
+    k = d["verdict"] == "kids"
+    return pk.badge((guess_text(d) + extra).capitalize(), pk.GREEN if k else pk.RED)
+
+
+def tip_html(tip):
+    """A parent tip, folded under its name so a card stays short."""
+    return f'<details class="tip"><summary>Parent tip</summary>{esc(tip)}</details>' if tip else ""
 
 
 def decide_cards(rows, choices, mark_guess=False):
@@ -1856,13 +2011,18 @@ def decide_cards(rows, choices, mark_guess=False):
         tip = tip_in_force(key, d, None, tips)[0]      # waiting titles have no label of yours
         guess = LABEL_FORCE_YES if k else LABEL_FORCE_NO
         cs.append(pk.card(
-            title_link(d), card_facts(d),
-            body=f'<div>{esc(d.get("reason") or "")}</div>'
-                 + (f'<div class="tip"><b>Parent tip:</b> {esc(tip)}</div>' if tip else ""),
-            badges=pk.badge(f"{GUESS}: {guess_text(d)}", pk.GREEN if k else pk.GREY) + now_in(d),
+            title_link(d), card_facts(d, where=True), art=poster(key, d),
+            body=f'<div>{esc(d.get("reason") or "")}</div>' + tip_html(tip),
+            badges=verdict(d),
             action="".join(label_form(key, lab, txt, cls="guess" if mark_guess and lab == guess else "")
                            for lab, txt in choices)))
     return pk.cards(cs)
+
+
+def find_form(q=""):
+    return ('<form class="find" method="get" action="/find" role="search">'
+            f'<input type="search" name="q" value="{esc(q)}" maxlength="{FIND_MAX}" aria-label="Find a title" '
+            'placeholder="Search a title"><button>Search</button></form>')
 
 
 BULK_FROM = 5            # unsure titles guessed not for kids before the page offers to leave them all out
@@ -1870,54 +2030,71 @@ WEEK_SHOWN = 50          # of the week's own decisions, the newest listed on the
 
 
 def tally(found):
-    """What the last full run found (status.json), in a sentence or two: the case that Curator asks for little."""
+    """What the last full run found (status.json), as the figures beside the page's title."""
     if not found or not found.get("looked"):
         return ""
-    def b(n):
-        return f"<b>{n:,}</b>"
-    looked, unjudged = found["looked"], found.get("unjudged", 0)
-    out = (f'Curator\'s last run looked at {b(looked)} title{"s" if looked != 1 else ""}: {b(found["kids"])} for kids '
-           f'and {b(found["not_kids"])} not.')
-    if unjudged:
-        out += (f" {b(unjudged)} {'are' if unjudged != 1 else 'is'} not judged yet"
-                + (f": {WHO} judges titles once Curator is live (Tools, Going live)." if MODE != "live"
-                   else "; the next runs get to them."))
     to_kids, to_main = found.get("to_kids", 0), found.get("to_main", 0)
+    tiles = [("for kids", f'{found["kids"]:,}', pk.GREEN), ("not for kids", f'{found["not_kids"]:,}', pk.RED)]
     if to_kids or to_main:
-        moves = " and ".join(x for x in ((f"{b(to_kids)} into Kids" if to_kids else ""), (f"{b(to_main)} out" if to_main else "")) if x)
-        out += f" It moved {moves}." if MOVES == "live" else f" With moves on, it would move {moves}."
+        where = " into Kids" if not to_main else " out of Kids" if not to_kids else ""
+        tiles.append(("moved" + where if MOVES == "live" else "would move" + where, f"{to_kids + to_main:,}", pk.INK))
+    return pk.tiles(tiles)
+
+
+def run_notes(found):
+    """What the last run couldn't do, in a line: titles not judged yet, and titles that can't be moved."""
+    out = []
+    if found.get("unjudged"):
+        n = found["unjudged"]
+        out.append(f"{n:,} not judged yet" + (f": {WHO} judges titles once Curator is live." if MODE != "live"
+                                               else "; the next runs get to them."))
     if found.get("stuck"):
         n = found["stuck"]
-        out += f" {b(n)} can't be moved: {'they aren' if n != 1 else 'it isn'}'t in Radarr or Sonarr."
-    return f'<div class="tally">{out}</div>'
+        out.append(f"{n:,} can't be moved: {'they aren' if n != 1 else 'it isn'}'t in Radarr or Sonarr.")
+    return f'<p class="runnote">{" ".join(out)}</p>' if out else ""
 
 
-def sorted_this_week(waiting):
-    """Folded away under the cards: what Curator decided by itself in the last 7 days, newest first, so you can
-    see its calls without the log. A title opens Labelled titles, where a button overrules it."""
+def sorted_rows(waiting):
+    """What Curator decided by itself in the last 7 days, newest first."""
     overrides = load("overrides.json", {})
     since = dt.datetime.now(TZ) - dt.timedelta(days=7)
-    rows = sorted(((k, d) for k, d in load("decisions.json", {}).items()
+    return sorted(((k, d) for k, d in load("decisions.json", {}).items()
                    if not k.isdigit() and d.get("library") and d.get("source") != "rating" and d.get("confidence") == "high"
                    and k not in waiting and not (overrides.get(k) or {}).get("label")
                    and d.get("decided") and dt.datetime.fromisoformat(d["decided"]) >= since),
                   key=lambda kd: kd[1]["decided"], reverse=True)
+
+
+def sorted_this_week(rows):
+    """Folded away under the cards: Curator's own calls of the week, so you can see them without the log. A
+    title opens Library, where a button overrules it."""
     if not rows:
         return ""
     cs, tips = [], load("tips.json", {})
     for key, d in rows[:WEEK_SHOWN]:
-        k = d["verdict"] == "kids"
         tip = tip_in_force(key, d, None, tips)[0]      # titles you labelled aren't listed here
         cs.append(pk.card(
-            esc(title_of(d)), card_facts(d),
-            body=(f'<div>{esc(d["reason"])}</div>' if d.get("reason") else "")
-                 + (f'<div class="tip"><b>Parent tip:</b> {esc(tip)}</div>' if tip else ""),
-            badges=pk.badge(guess_text(d).capitalize(), pk.GREEN if k else pk.GREY),
+            title_name(d), card_facts(d), art=poster(key, d),
+            body=(f'<div>{esc(d["reason"])}</div>' if d.get("reason") else "") + tip_html(tip),
+            badges=verdict(d),
             href="/find?" + urllib.parse.urlencode({"q": (d.get("title") or "")[:FIND_MAX]})))
-    n = f"{len(rows)}" if len(rows) <= WEEK_SHOWN else f"the newest {WEEK_SHOWN} of {len(rows)}"
-    return (f'<details class="week"><summary>What Curator sorted by itself this week ({n})</summary>'
-            '<div class="intro">Titles it was sure about, newest first. Disagree with one? Click its name to '
-            "find it, then label it yourself.</div>" + pk.cards(cs) + "</details>")
+    n = f"{len(rows)}" if len(rows) <= WEEK_SHOWN else f"newest {WEEK_SHOWN} of {len(rows)}"
+    return (f'<details class="week" id="week"><summary>Sorted automatically this week <span>{n}</span></summary>'
+            '<p class="why">Titles it was sure about. Disagree? Open one and label it yourself.</p>' + pk.cards(cs) + "</details>")
+
+
+def chips(items):
+    """Links to the page's sections, with how many each holds; none for an empty section."""
+    shown = [(href, text, n) for href, text, n in items if n]
+    if len(shown) < 2:
+        return ""
+    return '<nav class="chips" aria-label="Sections">' + "".join(
+        f'<a href="{href}">{esc(text)} <span>{n}</span></a>' for href, text, n in shown) + "</nav>"
+
+
+def count_text(n, of):
+    return (f"{n} title{'s need' if n != 1 else ' needs'} you." + (f" The rest of {of} are sorted." if of else "") if n
+            else f"All {of} titles are sorted." if of else "Every title has been sorted.")
 
 
 def render_page(problem=""):
@@ -1927,32 +2104,30 @@ def render_page(problem=""):
     answers = load("answers.json", {})
     n = len(pending)
     found = load("status.json", {}).get("found") or {}
-    # "7 of 1,204": only when the run judged every title it saw, so the larger number is true
+    # "the rest of 1,204": only when the run judged every title it saw, so the larger number is true
     of = f"{found['looked']:,}" if found.get("looked", 0) > n and not found.get("unjudged") else ""
-    count = (f"{n}{' of ' + of if of else ''} title{'s are' if n != 1 else ' is'} waiting for your decision" if n
-             else f"All {of} titles are sorted." if of else "Every title has been sorted.")
     who = WHO[0].upper() + WHO[1:]
-    learns = "" if JUDGE == "rules" else f" and {WHO} learns from it"
+    learns = "" if JUDGE == "rules" else f" and teaches {WHO}"
     wasnt, isnt = ("weren't", "aren't") if JUDGE == "rules" else ("wasn't", "isn't")       # "the rules" are several
-    h = [menu("/")]
+    week = sorted_rows({k for k, _ in pending})
+    h = [menu("/"), tally(found)]
     if problem:
         h.append(pk.banner(esc(problem), "error"))
-    h.append(find_form())
-    h.append(tally(found))
+    h.append(run_notes(found))
     if n and MOVES != "live":
-        h.append(pk.banner("Preview: nothing moves yet. Switch moves on under Tools, Going live.", "info"))
+        h.append('<div class="banner k-warn preview"><span><b>Preview mode.</b> Nothing moves until you go live.</span>'
+                 '<a class="btn" href="/tools#live">Go live</a></div>')
+    h.append(chips([("#flagged", "Flagged in Kids", len(held)), ("#undecided", "Undecided", len(unsure)),
+                    ("#week", "Sorted this week", len(week))]))
     if held:
-        h.append(pk.section("In your Kids library, Curator has doubts", n=len(held)))
-        h.append(f'<div class="intro">These are in a Kids library, but {WHO} judged them not for kids. Curator '
-                 "leaves them where they are until you choose: keep each one, or take it out.</div>")
+        h.append(pk.section("Flagged in Kids", n=len(held), anchor="flagged"))
+        h.append(f'<p class="why">In a Kids library, but {WHO} judged them not for kids. They stay until you choose.</p>')
         h.append(decide_cards(held, ((LABEL_FORCE_YES, "Keep in Kids"), (LABEL_FORCE_NO, "Take out"))))
     if unsure:
-        if held:
-            h.append(pk.section(f"{who} {wasnt} sure", n=len(unsure)))
-        moves = f" The title moves to the right {NAME} library straight away." if MOVES == "live" else ""
-        h.append('<div class="intro">' + ("" if held else f"{who} {wasnt} sure about these. ")
-                 + f"Choose for each one; Curator remembers your answer{learns}.{moves} The outlined button is "
-                 + ("where a title stays until you choose." if JUDGE == "rules" else f"{WHO}'s guess.") + "</div>")
+        h.append(pk.section("Undecided", n=len(unsure), anchor="undecided"))
+        moves = " The title moves straight away." if MOVES == "live" else ""
+        h.append(f'<p class="why">{who} {wasnt} sure. Your answer is remembered{learns}.{moves} The outlined button is '
+                 + ("where a title stays until you choose." if JUDGE == "rules" else f"{WHO}'s guess.") + "</p>")
         rest = rest_out(unsure)
         if len(rest) >= BULK_FROM:
             what = f"all {len(rest)}" if len(rest) == len(unsure) else f"the {len(rest)} guessed not for kids"
@@ -1961,22 +2136,22 @@ def render_page(problem=""):
                      "<span>One answer for the lot. Nothing moves; you confirm first.</span></div>")
         h.append(decide_cards(unsure, ((LABEL_FORCE_YES, "For kids"), (LABEL_FORCE_NO, "Not for kids")), mark_guess=True))
     if not n:
-        h.append(pk.empty(f"Nothing to decide. When {WHO} {isnt} sure about a title, it waits here for you."))
+        h.append(pk.empty(f"Nothing to review. When {WHO} {isnt} sure about a title, it waits here for you."))
     if gone:
-        h.append(f'<div class="rest"><span>You left {len(gone)} title{"s" if len(gone) != 1 else ""} out of Kids in one go. To put '
-                 'one in Kids, find it by name above.</span><form method="post" action="leave-out">'
+        h.append(f'<div class="rest"><span>You left {len(gone)} title{"s" if len(gone) != 1 else ""} out of Kids in one go. '
+                 'To put one in Kids, find it by name.</span><form method="post" action="leave-out">'
                  '<input type="hidden" name="again" value="1"><button>Ask me about them again</button></form></div>')
-    h.append(sorted_this_week({k for k, _ in pending}))
+    h.append(sorted_this_week(week))
     recent = sorted(answers.items(), key=lambda kv: kv[1]["when"], reverse=True)[:15]
     if recent:
-        h.append(pk.section("Your recent decisions", n=len(recent)))
-        h.append(pk.cards(pk.card(
-            esc(a["title"].rsplit(" (", 1)[0] if a["title"].endswith(")") and a["title"][-5:-1].isdigit() else a["title"]),
-            "Marked " + ("for kids" if a["label"] == LABEL_FORCE_YES else "not for kids"),
-            action=label_form(key, None, "Undo")) for key, a in recent))
+        h.append(pk.section("Recent decisions", n=len(recent)))
+        h.append('<p class="why">Changed your mind? Undo puts it back.</p><div class="recent">' + "".join(
+            f'<div><b>{esc(a["title"].rsplit(" (", 1)[0] if a["title"].endswith(")") and a["title"][-5:-1].isdigit() else a["title"])}</b>'
+            f'<span>{"For kids" if a["label"] == LABEL_FORCE_YES else "Not for kids"}</span>{label_form(key, None, "Undo")}</div>'
+            for key, a in recent) + "</div>")
     total = f' data-of="{of}"' if of else ""      # the page's script keeps the count right as cards go
-    return pk.page("Titles to decide", "".join(h), sub=f'<span id="count" aria-live="polite"{total}>{count}</span>',
-                   css=PAGE_CSS + firstrun.BRAND_CSS, js=PAGE_JS, width=720)
+    return pk.page("Review", "".join(h), sub=f'<span id="count" aria-live="polite"{total}>{count_text(n, of)}</span>',
+                   css=PAGE_CSS, js=PAGE_JS)
 
 
 def render_leave_out(rest):
@@ -1993,11 +2168,11 @@ def render_leave_out(rest):
             + '<div class="bar"><form method="post" action="leave-out">'
               f'<input type="hidden" name="n" value="{n}"><input type="hidden" name="sure" value="1">'
               f'<button class="primary">Yes, leave {n} out of Kids</button></form><a href="/">Cancel</a></div>')
-    return pk.page("Titles to decide", menu("/") + body, sub="Leave the rest out of Kids",
-                   css=PAGE_CSS + firstrun.BRAND_CSS, width=720)
+    return pk.page("Review", menu("/") + body, sub="Leave the rest out of Kids",
+                   css=PAGE_CSS)
 
 
-# ---- the Labelled titles page (/find): the titles you labelled, and a search for any title Curator has judged
+# ---- the Library page (/find): the titles you labelled, and a search for any title Curator has judged
 
 FIND_MAX = 100          # characters of a search that are used
 FIND_SHOWN = 100        # titles listed at most
@@ -2018,7 +2193,7 @@ def find_titles(q):
 
 
 def back_to(form):
-    """Where a button sends you after it is done: the search you came from, or the decide page."""
+    """Where a button sends you after it is done: the search you came from, or the Review page."""
     if form.get("from") == "find":
         q = form.get("q", "")[:FIND_MAX]
         return "/find?" + urllib.parse.urlencode({"q": q}) if q else "/find"
@@ -2037,30 +2212,30 @@ def render_find(q, problem=""):
         later = (f" In preview, {WHO} judges titles only once Curator is live." if MODE != "live" and JUDGE != "rules" else "")
         h.append(pk.empty(f"No title matches \u201c{esc(q)}\u201d. A title is listed once a nightly run has judged it."
                           + later if q else
-                          f"You haven't labelled a title yet. Find one above, or add the label in {NAME}."))
+                          f"You haven't labelled a title yet. Search for one, or add the label in {NAME}."))
     else:
-        h.append('<div class="intro">' + (
-            f"Your label always wins: Curator moves the title to match, keeps it there, and {WHO} learns from it "
-            "for titles like it." if JUDGE != "rules" else
-            "Your label always wins: Curator moves the title to match and keeps it there.")
-            + (" Nothing moves while moves are in preview." if MOVES != "live" else "") + "</div>")
+        h.append(pk.section("Search results" if q else "Your labels", n=len(rows)))
+        h.append('<p class="why">Your label always wins: Curator moves the title and keeps it there'
+                 + (f", and {WHO} learns from it" if JUDGE != "rules" else "")
+                 + (". Nothing moves while moves are in preview." if MOVES != "live" else ".") + "</p>")
         cs = []
+        who = WHO[0].upper() + WHO[1:]
         for key, d, label in rows[:FIND_SHOWN]:
             k = d["verdict"] == "kids"
             mine = ("for kids" if label == LABEL_FORCE_YES else "not for kids") if label else ""
             choices = [(lab, txt) for lab, txt in ((LABEL_FORCE_YES, "For kids"), (LABEL_FORCE_NO, "Not for kids"))
                        if lab != label] + ([(None, "Clear my label")] if label else [])
-            cs.append(pk.card(
-                title_link(d), esc(d["library"]),
-                badges=(pk.badge(f"Your label: {mine}", pk.GREEN if label == LABEL_FORCE_YES else pk.GREY) if label else "")
-                       + pk.badge(f'{WHO[0].upper() + WHO[1:]}: {"for kids" if k else "not for kids"}', pk.GREY),
+            cs.append(media_card(
+                key, d, link=True,
+                badges=(pk.badge(f"Your label: {mine}", pk.GREEN if label == LABEL_FORCE_YES else pk.RED) if label else "")
+                       + pk.badge(f'{who}: {"for kids" if k else "not for kids"}', pk.GREY),
                 action="".join(label_form(key, lab, txt, back) for lab, txt in choices)))
         h.append(pk.cards(cs))
         if len(rows) > FIND_SHOWN:
             h.append(f'<p class="more">The first {FIND_SHOWN} of {len(rows)}. Type more of the title to narrow it.</p>')
     n = f"{len(rows)} title{'s' if len(rows) != 1 else ''}"
-    sub = f"{n} match" if q else f"{n} you labelled; find any other to label it"
-    return pk.page("Labelled titles", "".join(h), sub=sub, css=PAGE_CSS + firstrun.BRAND_CSS, width=720)
+    sub = f"{n} match \u201c{esc(q)}\u201d" if q else "Search any title Curator has judged, and label it yourself"
+    return pk.page("Library", "".join(h), sub=sub, css=PAGE_CSS)
 
 
 # ---- the Parent tips page (/tips): every kids title's tip in one place, to read before movie night and to fix
@@ -2072,16 +2247,15 @@ TIPS_DID = {            # what a button on the page just did, said at the top af
     "reset": f"Done. The title is back to {WHO}'s tip (a gentle title has none).",
 }
 TIPS_CSS = """
-.intro{color:#454e57;max-width:620px;margin:0 0 24px}
-.tiptext{font-size:16px;line-height:1.5}.notip{color:#5a646e;font-style:italic}
+.tiptext{font-size:15.5px;line-height:1.55;color:var(--text)}.notip{color:var(--muted);font-style:italic}
 .cact{flex-wrap:wrap}.cact form{display:inline-flex}.cact button{min-height:44px}
 details.edit{margin:0}details.edit[open]{width:100%;order:-1}
-details.edit summary{display:inline-flex;align-items:center;min-height:44px;padding:9px 16px;border:1px solid #cbd2d8;
-  border-radius:4px;background:#fff;color:#1f262d;font-size:14.5px;font-weight:600;list-style:none}
+details.edit summary{display:inline-flex;align-items:center;min-height:44px;padding:9px 16px;border:1px solid var(--line2);
+  border-radius:10px;background:var(--surface);color:var(--text);font-size:14.5px;font-weight:600;list-style:none}
 details.edit summary::-webkit-details-marker{display:none}
 details.edit[open] summary{display:none}
 details.edit form{display:flex;flex-direction:column;gap:8px;margin:0 0 4px}
-details.edit textarea{font:inherit;line-height:1.5;padding:8px 10px;border:1px solid #cbd2d8;border-radius:4px;
+details.edit textarea{font:inherit;line-height:1.5;padding:8px 10px;border:1px solid var(--line2);border-radius:10px;
   min-height:88px;resize:vertical}
 details.edit button{align-self:flex-start}
 """
@@ -2125,30 +2299,25 @@ def render_tips(q="", problem="", note=""):
     if note:
         h.append(pk.banner(esc(note), "ok"))
     if JUDGE == "rules":
-        h.append('<div class="intro">A parent tip is a short note about a kids title with a scary or sad moment: what '
-                 f"the title is like, and the part to know about before you press play. For example: "
-                 f"<i>{firstrun.TIP_EXAMPLE}</i></div>")
+        h.append('<p class="why">A parent tip is a short note on the scary or sad moment in a kids title, to know '
+                 f"before you press play. For example: <i>{firstrun.TIP_EXAMPLE}</i></p>")
         h.append(pk.banner("The Simple rules go by the rating and the genres, so they can't say what happens in a title "
                            "and write no tips. Claude or a model of your own writes one for every kids title that needs "
                            "it: choose one under " + settings_link("Who decides") + " in Settings.", "info"))
-        return pk.page("Parent tips", "".join(h), sub="needs Claude or a model", css=TIPS_CSS + firstrun.BRAND_CSS,
-                       width=720)
+        return pk.page("Parent tips", "".join(h), sub="needs Claude or a model", css=TIPS_CSS)
     rows = tip_rows(q)
-    h.append(f'<div class="intro">For a kids title with a scary or sad moment, {WHO} writes a short note for you: what '
-             "the title is like, and the part to know about before you press play. Read them here before movie "
-             "night. If one is wrong, change it; if you don't need one, drop it. Your choice stays, even when "
-             f"{WHO} judges the title again.</div>")
+    h.append(f'<p class="why">{who}\'s short notes on the scary or sad moments in kids titles, to read before movie '
+             f"night. Change or drop any: your choice stays, even when {WHO} judges the title again.</p>")
     if NOTES:
-        h.append(pk.banner(f"Each tip is at the top of its title's summary in {esc(NAME)}. A change here goes in with "
-                           "the next nightly run.", "info"))
+        h.append(pk.banner(f"Tips are also at the top of each title's summary in {esc(NAME)}; a change here goes in "
+                           "with the next nightly run.", "info"))
     else:
         where = (f'tick <a href="/settings?step=options">Write parent tips into the summaries</a> in Settings, Options'
                  if SAVED else "set <code>PARENT_NOTES=1</code>")
-        h.append(pk.banner(f"These tips are on this page only. To put each one at the top of its title's summary in "
-                           f"{esc(NAME)}, where the family sees it, {where}.", "info"))
+        h.append(pk.banner(f"Tips show on this page only. To add them to the summaries in {esc(NAME)}, {where}.", "info"))
     h.append('<form class="find" method="get" action="/tips" role="search">'
              f'<input type="search" name="q" value="{esc(q)}" maxlength="{FIND_MAX}" aria-label="Find a kids title" '
-             'placeholder="Find a kids title to read or write its tip"><button>Find</button></form>')
+             'placeholder="Search a kids title"><button>Search</button></form>')
     if not rows:
         if q:
             h.append(pk.empty(f"No kids title matches “{esc(q)}”. A title is listed once a nightly run has "
@@ -2168,9 +2337,9 @@ def render_tips(q="", problem="", note=""):
             actions += tips_form(key, q, "none", "No tip for this one")
         if own:
             actions += tips_form(key, q, "reset", f"Back to {esc(WHO)}'s tip" if judge else "Remove my tip")
-        cs.append(pk.card(title_link(d), card_facts(d), body=body,
-                          badges=pk.badge("your tip" if tip else "no tip, your choice", pk.GREEN) if own else "",
-                          action=actions))
+        cs.append(media_card(key, d, link=True, body=body,
+                             badges=pk.badge("Your tip" if tip else "No tip, your choice", pk.AMBER) if own else "",
+                             action=actions))
     if cs:
         h.append(pk.cards(cs))
     if len(rows) > TIPS_SHOWN:
@@ -2178,7 +2347,7 @@ def render_tips(q="", problem="", note=""):
                  if not q else f'<p class="more">The first {TIPS_SHOWN} of {len(rows)}. Type more of the title to narrow it.</p>')
     n = len(rows)
     sub = (f"{n} kids title{'s' if n != 1 else ''} match" if q else f"{n} kids title{'s' if n != 1 else ''} with a tip")
-    return pk.page("Parent tips", "".join(h), sub=sub, css=PAGE_CSS + TIPS_CSS + firstrun.BRAND_CSS, width=720)
+    return pk.page("Parent tips", "".join(h), sub=sub, css=PAGE_CSS + TIPS_CSS)
 
 
 def save_tip(key, do, text):
@@ -2201,7 +2370,7 @@ def save_tip(key, do, text):
     return {"save": "saved", "none": "none", "reset": "reset"}[do]
 
 
-# ---- the Your rules page (/rules): the family's rules in a text box, a try on one title, and what they caught
+# ---- the Family rules page (/rules): the family's rules in a text box, a try on one title, and what they caught
 
 RULES_LINES = (            # ready-made lines the page adds to the box with one press: (button, the line)
     ("Older films", "An older film can be rougher than its rating says: judge a G or PG from before 1985 by what "
@@ -2215,28 +2384,33 @@ RULES_LINES = (            # ready-made lines the page adds to the box with one 
     ("Old favourites", "Musicals and classic family films are welcome, black-and-white ones too."),
 )
 CAUGHT_SHOWN = 50          # titles listed at most under each heading of what the rules caught or changed
-CAUGHT_OPEN = 5            # a list this short starts unfolded
 TRY_PICKS = 10             # titles offered when the name typed for a try fits several
 
 RULES_CSS = """
-.rules textarea{display:block;width:100%;box-sizing:border-box;min-height:340px;font:inherit;line-height:1.5;
-  padding:12px 14px;border:1px solid #cbd2d8;border-radius:4px;resize:vertical}
-.rules .bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;margin:12px 0 0}
-.rules .bar span{font-size:14.5px;color:#454e57}
-.rules button,.try button,.try input,.lines button{min-height:44px}
-.lines button[disabled]{opacity:.5;cursor:default}
-.lines{margin:18px 0 28px}.lines p{margin:0 0 8px;font-size:14.5px;color:#454e57}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;align-items:start}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px}
+.panel h3{margin:0 0 4px;font-size:16px;font-weight:700}
+.panel>p{margin:0 0 14px;color:var(--muted);font-size:14px}
+.side{display:flex;flex-direction:column;gap:16px;position:sticky;top:84px}
+.rules{margin:0}
+.rules textarea{display:block;width:100%;min-height:320px;font:16px/1.65 'Source Serif 4',Georgia,serif;padding:16px 18px;
+  border-radius:12px;resize:vertical}
+.panel .bar{margin:14px 0 0;gap:10px 14px}.panel .bar span{font-size:13.5px;color:var(--muted)}
+.bar .reset{margin:0 0 0 auto}.bar .reset button{background:none;border:0;padding:0;min-height:0;color:var(--muted);
+  font-weight:600;font-size:13.5px;text-decoration:underline;text-underline-offset:3px}
+.lines{margin:18px 0 0;padding-top:16px;border-top:1px solid var(--line)}
+.lines p{margin:0 0 10px;font-size:13px;color:var(--muted);font-weight:600}
 .lines div{display:flex;flex-wrap:wrap;gap:8px}
-.lines button{font-size:14.5px}
-.lines li{margin:0 0 6px}
-.try{display:flex;gap:8px;max-width:560px;margin:0 0 12px}
-.try input{flex:1;min-width:0;font:inherit;padding:8px 10px;border:1px solid #cbd2d8;border-radius:4px}
-.from{font-size:14.5px;color:#454e57;margin:10px 0 0}
-.from form{display:inline}.from button{min-height:0;padding:2px 10px;font-size:14px}
-details.caught{margin:0 0 12px}details.caught summary{font-size:15px;padding:10px 0}
-details.caught .intro{margin:4px 0 16px}
-.was{margin-top:6px;font-size:14px;color:#454e57}
+.lines button{min-height:32px;padding:0 13px;border-radius:999px;font-size:13.5px;font-weight:600;color:var(--soft)}
+.lines button[disabled]{opacity:.4;text-decoration:line-through}
+.lines ul{margin:0 0 16px}.lines li{margin:0 0 6px;color:var(--soft)}
+.try{display:flex;gap:8px}.try input{flex:1;min-width:0}
+.big{font-size:30px;font-weight:800;letter-spacing:-.02em;line-height:1;margin-top:8px}
+.cap{color:var(--muted);font-size:13.5px;margin:4px 0 14px}
+button.wide{width:100%}.panel .small{margin:10px 0 0}
+.was{margin-top:6px;font-size:13.5px;color:var(--faint)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media (max-width:860px){.cols{grid-template-columns:1fr}.side{position:static}}
 """
 
 # A ready-made line goes on a new paragraph at the end of the box, once; the box then has the focus so the
@@ -2261,7 +2435,7 @@ TRY_JOB = "Trying your rules on "
 
 
 def _try_title(title):
-    """One title judged anew for the Your rules page, which shows the answer beside the one it had."""
+    """One title judged anew for the Family rules page, which shows the answer beside the one it had."""
     def answers():
         return {k: d for k, d in load("decisions.json", {}).items()
                 if not k.isdigit() and (d.get("title") or "").lower() == title.lower()}
@@ -2331,28 +2505,49 @@ def caught(decisions, overrides):
 
 
 def answer_cards(rows, was=False):
-    """Cards for titles with the model's answer and reason; a title opens Labelled titles, to overrule it."""
+    """Cards for titles with the model's answer and reason; a title opens Library, to overrule it."""
     cs = []
-    for _, d in rows[:CAUGHT_SHOWN]:
-        k = d["verdict"] == "kids"
+    for key, d in rows[:CAUGHT_SHOWN]:
         before = ""
         if was and d.get("was"):
             before = '<div class="was">Before: ' + ("for kids" if d["was"] == "kids" else "not for kids") + ".</div>"
         waits = pk.badge("Stays in Kids until you choose", pk.AMBER) if d.get("held") else ""
-        cs.append(pk.card(esc(title_of(d)), card_facts(d),
-                          body=(f'<div>{esc(d["reason"])}</div>' if d.get("reason") else "") + before,
-                          badges=pk.badge(guess_text(d).capitalize(), pk.GREEN if k else pk.GREY) + waits,
-                          href="/find?" + urllib.parse.urlencode({"q": (d.get("title") or "")[:FIND_MAX]})))
+        cs.append(media_card(key, d,
+                             body=(f'<div>{esc(d["reason"])}</div>' if d.get("reason") else "") + before,
+                             badges=verdict(d) + waits,
+                             href="/find?" + urllib.parse.urlencode({"q": (d.get("title") or "")[:FIND_MAX]})))
     return pk.cards(cs)
 
 
-def folded(title, rows, intro, was=False):
-    if not rows:
+def tabs(name, panes):
+    """Lists under tabs, the first one open: panes [(tab, rows, line, cards)], where cards(rows) draws them; an
+    empty list gets no tab. Plain radio buttons, so it needs no script and the arrow keys move between tabs.
+    The page's CSS needs TABS_CSS."""
+    panes = [p for p in panes if p[1]]
+    if not panes:
         return ""
-    n = f"{len(rows)}" if len(rows) <= CAUGHT_SHOWN else f"the newest {CAUGHT_SHOWN} of {len(rows)}"
-    few = " open" if len(rows) <= CAUGHT_OPEN else ""      # a short list is its own best summary
-    return (f'<details class="caught"{few}><summary>{esc(title)} ({n})</summary><div class="intro">{intro}</div>'
-            + answer_cards(rows, was) + "</details>")
+    out, body = [f'<div class="tabs" role="group" aria-label="{esc(name)}">'], []
+    for i, (tab, rows, line, cards) in enumerate(panes):
+        n = f"{len(rows)}" if len(rows) <= CAUGHT_SHOWN else f"newest {CAUGHT_SHOWN} of {len(rows)}"
+        out.append(f'<input type="radio" name="{esc(name)}" id="{esc(name)}-{i}"{" checked" if not i else ""}>'
+                   f'<label for="{esc(name)}-{i}">{esc(tab)} <b>{n}</b></label>')
+        body.append(f'<div class="pane"><p class="why">{line}</p>{cards(rows)}</div>')
+    return "".join(out) + "".join(body) + "</div>"
+
+
+TABS_CSS = """
+.tabs{display:flex;flex-wrap:wrap}
+.tabs>input{position:absolute;opacity:0;pointer-events:none}
+.tabs>label{padding:12px 14px;color:var(--muted);font-weight:600;cursor:pointer;border-bottom:2px solid transparent;
+  box-shadow:inset 0 -1px 0 var(--line)}
+.tabs>label b{color:var(--faint);font-weight:600;margin-left:4px}
+.tabs>input:checked+label{color:var(--text);border-bottom-color:var(--amber)}
+.tabs>input:focus-visible+label{outline:2px solid var(--amber);outline-offset:-2px}
+.tabs::after{content:"";flex:1;box-shadow:inset 0 -1px 0 var(--line)}
+.tabs>.pane{display:none;order:9;width:100%;padding-top:16px}
+.tabs>input:nth-of-type(1):checked~.pane:nth-of-type(1),.tabs>input:nth-of-type(2):checked~.pane:nth-of-type(2),
+.tabs>input:nth-of-type(3):checked~.pane:nth-of-type(3){display:block}
+"""
 
 
 def settings_link(text):
@@ -2360,28 +2555,26 @@ def settings_link(text):
 
 
 def render_simple_rules():
-    """The Your rules page with the Simple rules: what they are now, and what rules in words would add."""
-    middle = {"ask": "wait for you on the To decide page", "kids": "go to Kids", "not-kids": "stay out of Kids"}[RULES_MIDDLE]
+    """The Family rules page with the Simple rules: what they are now, and what rules in words would add."""
+    middle = {"ask": "wait for you on the Review page", "kids": "go to Kids", "not-kids": "stay out of Kids"}[RULES_MIDDLE]
     where = (" Change them in " + settings_link("Settings, under Who decides") + "." if SAVED else
              " They are set with <code>RULES_KIDS_RATINGS</code>, <code>RULES_KIDS_GENRES</code> and "
              "<code>RULES_MIDDLE</code>.")
     h = [menu("/rules"),
-         '<div class="intro">Curator is on the Simple rules, so the rating and the genres decide. A title with a '
-         "kids rating and a kids genre is for kids; one with neither is not." + where + "</div>",
+         pk.section("Simple rules"),
+         '<p class="why">The rating and the genres decide: a kids rating and a kids genre means for kids.' + where + "</p>",
          pk.cards([pk.card("Kids ratings", esc(", ".join(sorted(RULES_KIDS_RATINGS)) or "none")),
                    pk.card("Kids genres", esc(", ".join(sorted(g.title() for g in RULES_KIDS_GENRES)) or "none")),
                    pk.card("A kids genre, but another rating or none", esc(f"These {middle}."))]),
          pk.section("Rules in your own words"),
-         '<div class="intro">A rating can\'t tell a gentle PG from a rough one, or see the frightening scene in an '
-         "old G film. With a model, you write what counts in your house in plain sentences, and every title is "
-         "judged on what happens in it. Lines like these:</div>",
+         '<p class="why">A rating can\'t tell a gentle PG from a rough one. With a model, you write your house rules in '
+         "plain sentences and every title is judged on what happens in it, with lines like these:</p>",
          '<div class="lines"><ul>' + "".join(f"<li>{esc(line)}</li>" for _, line in RULES_LINES) + "</ul></div>",
-         '<div class="intro">A free AI service is enough (Google Gemini, Groq or OpenRouter: a key, no payment), '
-         "and so is a model on your own machine. Switch in " + settings_link("Settings, under Who decides")
-         + ("" if SAVED else " (<code>JUDGE</code>)") + ": the titles the Simple rules sorted are then looked at "
-         "again, and this page becomes the place to write your rules.</div>"]
-    return pk.page("Your rules", "".join(h), sub="What counts as a kids title in your house",
-                   css=PAGE_CSS + RULES_CSS + firstrun.BRAND_CSS, width=720)
+         '<p class="why">A free AI service is enough (Google Gemini, Groq or OpenRouter: a key, no payment), or a model on '
+         "your own machine. Switch in " + settings_link("Settings, under Who decides")
+         + ("" if SAVED else " (<code>JUDGE</code>)") + ".</p>"]
+    return pk.page("Family rules", "".join(h), sub="What counts as a kids title in your house",
+                   css=PAGE_CSS + RULES_CSS)
 
 
 def render_rules(problem="", typed=None, picks=(), note=""):
@@ -2405,104 +2598,100 @@ def render_rules(problem="", typed=None, picks=(), note=""):
     elif note:
         h.append(pk.banner(esc(note), "ok"))
     if MODE != "live":
-        h.append(pk.banner(f"Preview: nothing is sent to {WHO} yet, so your rules start working when Curator goes "
-                           "live (Tools, Going live).", "info"))
-    children = ("The children: " + esc(AUDIENCE) + "." if AUDIENCE else "How old the children are isn't said yet.")
-    change = (" " + settings_link("Change it in Settings") + "." if SAVED else " It is the <code>AUDIENCE</code> setting.")
-    h.append(f'<div class="intro">{who} reads these with every title, next to its rating, genres and synopsis. '
-             "Write them the way you would explain your rules to a babysitter: what is fine, what isn't, and a "
-             f"few titles you count each way. {children}{change}</div>")
+        h.append(pk.banner(f"Preview: nothing is sent to {WHO} yet, so your rules start working once Curator is live "
+                           '(<a href="/tools#live">Tools, Going live</a>).', "warn"))
 
     # the box
-    src = {"page": "Saved on this page.",
-           "file": f"These come from the file <code>{esc(POLICY_FILE)}</code>. Save here and this page's copy is "
-                   "used from then on; the file is left as it is.",
-           "default": "These are the built-in rules. Change them to fit your house."}[where]
+    src = {"page": "Saved on this page",
+           "file": f"From the file <code>{esc(POLICY_FILE)}</code>; saving here keeps a copy on this page",
+           "default": "The built-in rules: change them to fit your house"}[where]
     back = ""
     if where == "page":
         to = "the file" if load_policy_quiet(POLICY_FILE) else "the built-in rules"
-        back = (f' <form method="post" action="/rules/reset"><button>Go back to {to}</button></form>')
+        back = f'<form method="post" action="/rules/reset" class="reset"><button>Back to {to}</button></form>'
     shown = text if typed is None else typed
-    h.append('<form class="rules" method="post" action="/rules"><label class="vh" for="rules">Your rules</label>'
-             f'<textarea id="rules" name="rules" maxlength="{RULES_MAX}" spellcheck="true">{esc(shown)}</textarea>'
-             '<div class="bar"><button class="primary">Save</button>'
-             "<span>Used from the next run on. No restart is needed.</span></div></form>"
-             f'<div class="from">{src}{back}</div>')
-    h.append('<div class="lines"><p>Add a line, then change it to fit:</p><div>'
-             + "".join(f'<button type="button" data-line="{esc(line)}" title="{esc(line)}"'
-                       f'{" disabled" if line in shown else ""}>{esc(name)}</button>'
-                       for name, line in RULES_LINES) + "</div></div>")
+    saved = state.get("saved")
+    when = f" {pk.when(dt.datetime.fromisoformat(saved).timestamp())}" if where == "page" and saved else ""
+    left = ('<div class="panel"><h3>Your rules, in plain words</h3>'
+            f'<p>Write them as you would for a babysitter. {who} reads them with every title.</p>'
+            '<form class="rules" id="box" method="post" action="/rules"><label class="vh" for="rules">Family rules</label>'
+            f'<textarea id="rules" name="rules" maxlength="{RULES_MAX}" spellcheck="true">{esc(shown)}</textarea></form>'
+            '<div class="bar"><button class="primary" form="box">Save rules</button>'
+            f'<span>{src}{when}. Used from the next run on.</span>{back}</div>'
+            '<div class="lines"><p>Add a line</p><div>'
+            + "".join(f'<button type="button" data-line="{esc(line)}" title="{esc(line)}"'
+                      f'{" disabled" if line in shown else ""}>+ {esc(name)}</button>'
+                      for name, line in RULES_LINES) + "</div></div></div>")
 
     # a try
-    h.append(pk.section("Try them on one title", anchor="try"))
     if MODE != "live":
-        h.append(f'<div class="intro">Once Curator is live, type a title here and {WHO} judges it by your saved rules '
-                 "straight away, so you see what a change does.</div>")
+        trybox = (f'<div class="panel" id="try"><h3>Test a title</h3><p>Once Curator is live, {WHO} judges a title '
+                  "by your saved rules here, straight away.</p></div>")
     else:
-        h.append(f'<div class="intro">{who} judges one title by your saved rules, now. This is the title\'s answer from '
-                 "then on: it is labelled, and moved if moves are on.</div>"
-                 '<form class="try" method="post" action="/rules/try"><input type="text" name="title" '
-                 f'maxlength="{FIND_MAX}" aria-label="A title to try" placeholder="A title, or part of its name" required>'
-                 "<button>Try it</button></form>")
-        if picks:
-            h.append('<div class="intro">Several titles fit. Which one?</div>' + pk.cards(
-                pk.card(esc(title_of(d)), card_facts(d),
-                        action='<form method="post" action="/rules/try"><input type="hidden" name="title" '
-                               f'value="{esc(d.get("title") or "")}"><input type="hidden" name="exact" value="1">'
-                               "<button>Try this one</button></form>") for _, d, _ in picks))
-        elif trying:
-            h.append(pk.banner(f'{esc(_job["what"])}. This page reloads by itself.', "ok"))
-        else:
-            h.append(tried_cards())
+        trybox = ('<div class="panel" id="try"><h3>Test a title</h3>'
+                  f"<p>{who} judges it by your saved rules, now. Its answer counts from then on.</p>"
+                  '<form class="try" method="post" action="/rules/try"><input type="text" name="title" '
+                  f'maxlength="{FIND_MAX}" aria-label="A title to test" placeholder="Title name" required>'
+                  "<button>Test</button></form></div>")
 
     # the titles judged by earlier rules
     again = state.get("again")
     since = dt.datetime.fromisoformat(again or state["saved"]) if again or state.get("saved") else None
     stale = judged_by_earlier_rules(decisions, overrides, since, gone) if since else []
-    changed = sorted(((k, d) for k, d in decisions.items() if d.get("was") and not k.isdigit() and d.get("library")),
-                     key=lambda kd: kd[1].get("decided") or "", reverse=True)
-    if stale or changed:
-        h.append(pk.section("Titles already judged", anchor="again"))
+    recheck = ""
     if stale:
         usd, nights = again_estimate(len(stale))
         n = len(stale)
-        titles = f"{n:,} title{'s' if n != 1 else ''}"
-        pace = (f"up to {AGAIN_PER_RUN} a night, so about {nights} night{'s' if nights != 1 else ''}; "
-                "new titles go first")
-        them = "them" if n != 1 else "it"
-        cost = (f"Judging {them} again costs {usd_text(usd)} of your ${MONTHLY_BUDGET_USD:.2f} monthly budget"
-                if usd else f"Judging {them} again costs nothing with {WHO}")
+        pace = f"about {nights} night{'s' if nights != 1 else ''}"
+        cost = f"{usd_text(usd)[0].upper() + usd_text(usd)[1:]}" if usd else "Free"
         if again:
-            h.append(pk.cards([pk.card(
-                f"Judging again: {titles} left", esc(f"{pace[0].upper() + pace[1:]}."
-                                                    + ("" if MODE == "live" else " It starts once Curator is live.")),
-                action='<form method="post" action="/rules/again"><input type="hidden" name="stop" value="1">'
-                       "<button>Stop</button></form>")]))
+            recheck = ('<div class="panel"><h3>Re-checking older answers</h3>'
+                       f'<div class="big">{n:,}</div><div class="cap">left, {pace}'
+                       + ("" if MODE == "live" else "; starts once Curator is live") + "</div>"
+                       '<form method="post" action="/rules/again"><input type="hidden" name="stop" value="1">'
+                       '<button class="wide">Stop</button></form></div>')
         else:
-            h.append(pk.cards([pk.card(
-                f"{titles} {'were' if n != 1 else 'was'} judged before your rules last changed",
-                esc(f"{cost}, at {pace}. Your own labels stand, and a title in Kids that the new rules doubt stays "
-                    "there and waits for you."),
-                action=f'<form method="post" action="/rules/again"><button>Judge {them} again with these rules'
-                       "</button></form>")]))
-    h.append(folded("Changed by your new rules", changed,
-                    "Titles whose answer changed when they were judged again, newest first. Disagree with one? "
-                    "Click its name to find it, then label it yourself.", was=True))
+            recheck = ('<div class="panel"><h3>Re-check older answers</h3>'
+                       f'<div class="big">{n:,}</div><div class="cap">title{"s" if n != 1 else ""} judged before your '
+                       "last change</div>"
+                       f'<form method="post" action="/rules/again"><button class="primary wide">Re-check {n:,} '
+                       f'title{"s" if n != 1 else ""}</button></form>'
+                       f'<p class="small">{cost}{f" of your ${MONTHLY_BUDGET_USD:.2f} budget" if usd else ""} &middot; up to '
+                       f"{AGAIN_PER_RUN} a night, {pace} &middot; your own labels stay</p></div>")
+    h.append(f'<div class="cols">{left}<aside class="side">{trybox}{recheck}</aside></div>')
 
-    # what a rating would have got wrong
+    if MODE == "live":
+        if picks:
+            h.append(pk.section("Which title?", anchor="tried"))
+            h.append(pk.cards(
+                media_card(key, d,
+                           action='<form method="post" action="/rules/try"><input type="hidden" name="title" '
+                                  f'value="{esc(d.get("title") or "")}"><input type="hidden" name="exact" value="1">'
+                                  "<button>Test this one</button></form>") for key, d, _ in picks))
+        elif trying:
+            h.append('<div id="tried">' + pk.banner(f'{esc(_job["what"])}. This page reloads by itself.', "ok") + "</div>")
+        elif _tried["at"]:
+            h.append(pk.section("Test result", anchor="tried"))
+            h.append(tried_cards())
+
+    changed = sorted(((k, d) for k, d in decisions.items() if d.get("was") and not k.isdigit() and d.get("library")),
+                     key=lambda kd: kd[1].get("decided") or "", reverse=True)
     out, let_in = caught(decisions, overrides)
-    if out or let_in:
-        h.append(pk.section("What your rules caught"))
-        h.append('<div class="intro">Where the rating says one thing and your rules another. A Kids folder filled by '
-                 "rating, or a server's rating limit, gets these wrong.</div>")
-        h.append(folded("A kids rating, but not for your kids", out,
-                        "Rated " + esc(", ".join(sorted(RULES_KIDS_RATINGS))) + f", and {WHO} still kept them out. "
-                        "The ones it wasn't sure of wait for you on the To decide page."))
-        h.append(folded("No kids rating, but fine for your kids", let_in,
-                        f"Another rating, or none at all, and {WHO} was sure they belong in Kids."))
-    return pk.page("Your rules", "".join(h), sub="What counts as a kids title in your house",
-                   css=PAGE_CSS + RULES_CSS + firstrun.BRAND_CSS, js=RULES_JS, width=720,
-                   refresh="3;url=/rules#try" if trying else None)
+    if out or let_in or changed:
+        h.append(pk.section("Where your rules beat the rating", anchor="caught"))
+        h.append(tabs("caught", [
+            ("Kids rating, kept out", out,
+             "Rated " + esc(", ".join(sorted(RULES_KIDS_RATINGS))) + f", but {WHO} kept them out. The unsure ones wait "
+             "on the Review page.", answer_cards),
+            ("No kids rating, let in", let_in, f"Another rating or none, and {WHO} was sure they belong in Kids.",
+             answer_cards),
+            ("Changed by new rules", changed, "Answers that changed when judged again. Disagree? Open one and label it.",
+             lambda rows: answer_cards(rows, was=True))]))
+    return pk.page("Family rules", "".join(h), sub="What counts as a kids title in your house. "
+                   + (f"Children: {esc(AUDIENCE)}" if AUDIENCE else "Children's ages not set")
+                   + (f' &middot; <a href="/settings?step=claude">change</a>' if SAVED else ""),
+                   css=PAGE_CSS + RULES_CSS + TABS_CSS, js=RULES_JS,
+                   refresh="3;url=/rules#tried" if trying else None)
 
 
 def load_policy_quiet(path):
@@ -2536,9 +2725,8 @@ def tried_cards():
         label = (overrides.get(key) or {}).get("label")
         mine = (pk.badge("Your label decides: " + ("for kids" if label == LABEL_FORCE_YES else "not for kids"), pk.AMBER)
                 if label else "")
-        cs.append(pk.card(esc(title_of(d)), card_facts(d), body=body,
-                          badges=pk.badge((guess_text(d) + sure).capitalize(), pk.GREEN if k else pk.GREY) + mine,
-                          href="/find?" + urllib.parse.urlencode({"q": (d.get("title") or "")[:FIND_MAX]})))
+        cs.append(media_card(key, d, body=body, badges=verdict(d, sure) + mine,
+                             href="/find?" + urllib.parse.urlencode({"q": (d.get("title") or "")[:FIND_MAX]})))
     return pk.cards(cs)
 
 
@@ -2546,10 +2734,7 @@ def tried_cards():
 # rating, and every kids title under its group, with a way to move it to another one
 
 AGES_CSS = """
-.intro{color:#454e57;max-width:620px;margin:0 0 24px}
-.cact form{display:flex;gap:8px}.cact select,.cact button{min-height:44px}
-details.caught{margin:0 0 12px}details.caught summary{font-size:15px;padding:10px 0}
-details.caught .intro{margin:4px 0 16px}
+.cact form{display:flex;gap:8px}.cact select{min-height:40px}
 """
 
 
@@ -2600,63 +2785,53 @@ def rating_cards(rows, tips, overrides):
     cs = []
     for k, d, g, by_rating in rows[:CAUGHT_SHOWN]:
         tip = tip_in_force(k, d, (overrides.get(k) or {}).get("label"), tips)[0]
-        body = (f'<div>{esc(d["reason"])}</div>' if d.get("reason") else "") + (
-            f'<div class="cnote">Parent tip: {esc(tip)}</div>' if tip else "")
-        cs.append(pk.card(esc(title_of(d)), card_facts(d), body=body,
-                          facts=[("By its rating", f"from age {by_rating}", ""), ("Here", f"from age {g}", "new")],
-                          href="/find?" + urllib.parse.urlencode({"q": (d.get("title") or "")[:FIND_MAX]})))
+        body = (f'<div>{esc(d["reason"])}</div>' if d.get("reason") else "") + tip_html(tip)
+        cs.append(media_card(k, d, body=body,
+                             facts=[("By its rating", f"from age {by_rating}", ""), ("Here", f"from age {g}", "new")],
+                             href="/find?" + urllib.parse.urlencode({"q": (d.get("title") or "")[:FIND_MAX]})))
     return pk.cards(cs)
-
-
-def rating_fold(title, rows, intro, tips, overrides):
-    if not rows:
-        return ""
-    n = f"{len(rows)}" if len(rows) <= CAUGHT_SHOWN else f"{CAUGHT_SHOWN} of {len(rows)}"
-    few = " open" if len(rows) <= CAUGHT_OPEN else ""
-    return (f'<details class="caught"{few}><summary>{esc(title)} ({n})</summary><div class="intro">{intro}</div>'
-            + rating_cards(rows, tips, overrides) + "</details>")
 
 
 def render_ages(problem=""):
     ages = {k: r for k, r in load("ages.json", {}).items() if not r.get("gone")}
     live = MODE == "live" and AGE_LABELS == "live"
+    decisions = load("decisions.json", {})
     h = [menu("/ages")]
     if problem:
         h.append(pk.banner(esc(problem), "error"))
-    h.append('<div class="intro">Each kids title has one age label, for the youngest group it suits, judged by what '
-             f"happens in it. Each child's {NAME} account then sees only the labels up to their age, all from the one "
-             "kids library. To move a title, choose another group below or change its label in "
-             f"{NAME}: your choice stays.</div>")
+    h.append('<p class="why">Each kids title gets one age label, for the youngest group it suits. Each child\'s '
+             f"{NAME} account sees only the labels up to their age. Change a group below or in {NAME}: your choice "
+             "stays.</p>")
     if not live:
         where = "in Settings, Advanced" if SAVED else "in your settings (AGE_LABELS)"
-        h.append(pk.banner("Preview: this is what Curator would label. Nothing is labelled yet; when the list looks "
-                           f"right, switch age labels to Live {where}. A group you choose here is labelled straight "
-                           "away.", "info"))
+        h.append(pk.banner(f"Preview: nothing is labelled yet. When the list looks right, switch age labels to Live "
+                           f"{where}. A group you choose here is labelled straight away.", "warn"))
     if not ages:
         h.append(pk.empty("No title has an age group yet. The nightly run fills them in."))
     else:
         h.append(pk.section("Each child's account"))
         how = (firstrun.guide(f"ages-{SERVER.kind}", f"the steps in {NAME}") if SERVER
                else firstrun.guide("ages", "the steps")).strip()
-        h.append(f'<div class="intro">Do this once for each child ({how}).'
-                 + ("" if live else " <b>Wait until age labels are live</b> and a run has written them: before that "
-                    "no title has a label, so a restricted account would see an empty library.") + "</div>")
+        h.append(f'<p class="why">Set up once per child ({how}).'
+                 + ("" if live else " <b>Wait until age labels are live</b> and a run has written them, or a restricted "
+                    "account sees an empty library.") + "</p>")
         h.append(child_cards(ages))
         above = sorted({label_age(r) for r in ages.values()} - set(AGE_GROUPS) - set(range(AGE_GROUPS[-1] + 1)))
         if above:     # a label of yours between two groups is already in the lists above
-            h.append('<div class="intro">' + ", ".join(f"age-{a}" for a in above)
+            h.append('<p class="why">' + ", ".join(f"age-{a}" for a in above)
                      + (" is a label" if len(above) == 1 else " are labels") + " of yours above every group: "
-                     "allow it too for a child that age or older.</div>")
-        older, younger = age_vs_rating(ages, load("decisions.json", {}))
+                     "allow it too for a child that age or older.</p>")
+        older, younger = age_vs_rating(ages, decisions)
         if older or younger:
             tips, overrides = load("tips.json", {}), load("overrides.json", {})
             h.append(pk.section("Where Curator and the rating disagree"))
-            h.append(rating_fold("Older than the rating says", older,
-                                 "A rating limit on the server would let a younger child see these. Curator put them "
-                                 "in an older group for what happens in them.", tips, overrides))
-            h.append(rating_fold("Younger than the rating says", younger,
-                                 "A rating limit on the server would keep these from a younger child. Curator found "
-                                 "them gentle enough for a younger group.", tips, overrides))
+
+            def cards(rows):
+                return rating_cards(rows, tips, overrides)
+            h.append(tabs("ages", [
+                ("Older than the rating says", older, "A server's rating limit would let a younger child see these.", cards),
+                ("Younger than the rating says", younger, "A server's rating limit would keep these from a younger child.",
+                 cards)]))
     for g in AGE_GROUPS + sorted({label_age(r) for r in ages.values()} - set(AGE_GROUPS)):
         label = f"age-{g}"
         rows = sorted(((k, r) for k, r in ages.items() if r["label"] == label), key=lambda kr: (kr[1].get("title") or "").lower())
@@ -2664,15 +2839,15 @@ def render_ages(problem=""):
             continue
         h.append(pk.section(f"From age {g}", n=len(rows)))
         h.append(pk.cards(pk.card(
-            esc(r.get("title") or ""), esc(r.get("library") or ""),
-            badges=pk.badge("your choice", pk.GREEN) if r.get("own") else "",
+            esc(r.get("title") or ""), esc(r.get("library") or ""), art=poster(k, decisions.get(k) or {}),
+            badges=pk.badge("Your choice", pk.AMBER) if r.get("own") else "",
             action=f'<form method="post" action="age"><input type="hidden" name="key" value="{esc(k)}">'
                    '<select name="group" aria-label="Age group">'
                    + "".join(f'<option value="{a}"{" selected" if a == g else ""}>From age {a}</option>' for a in AGE_GROUPS)
                    + ('<option value="">Curator\'s choice</option>' if r.get("own") else "")
                    + '</select><button>Change</button></form>') for k, r in rows))
     return pk.page("Age groups", "".join(h), sub=", ".join(f"{n} in {lab}" for lab, n in age_counts(ages)) or "no titles yet",
-                   css=AGES_CSS + firstrun.BRAND_CSS, width=720)
+                   css=PAGE_CSS + AGES_CSS + TABS_CSS)
 
 
 def set_age(key, group):
@@ -2725,7 +2900,7 @@ def metrics_text():
             ("curator_last_report_timestamp_seconds", "last_report", "When the weekly email was last sent.")):
         if key in status:
             out += [f"# HELP {name} {help_}", f"# TYPE {name} gauge", f"{name} {status[key]}"]
-    out += ["# HELP curator_pending_decisions Titles waiting on the decide page: unsure calls, and titles in Kids judged not for kids.",
+    out += ["# HELP curator_pending_decisions Titles waiting on the Review page: unsure calls, and titles in Kids judged not for kids.",
             "# TYPE curator_pending_decisions gauge", f"curator_pending_decisions {len(pending_decisions())}"]
     return "\n".join(out) + "\n"
 
@@ -2782,7 +2957,7 @@ def _restart_after_save():
 
 
 # The setup page's steps again, as the Settings page of the running Curator. It is behind the page login; with
-# no page password it asks for a code from the log instead, and so does the decide page: a click there changes
+# no page password it asks for a code from the log instead, and so does the Review page: a click there changes
 # the library, so it is never open to whoever can reach the port.
 # The sign-in the last Save left for the browser that saved (firstrun.leave_handoff). Taken, and so deleted, by
 # the page server only: a one-off command (curator.py --once) must not use it up.
@@ -2794,19 +2969,19 @@ SETTINGS = firstrun.Flow(lambda: firstrun.Wizard.reopen(DATA, MODEL, ENV), setti
 
 
 # ---- the Tools page (/tools): the commands people otherwise type into a terminal, as buttons. Behind the same
-# login as the decide page. A job runs in the background under the run lock, one at a time, so a button and
+# login as the Review page. A job runs in the background under the run lock, one at a time, so a button and
 # the nightly run never overlap; the nightly limits and the monthly budget apply to it as to any run.
 
 TOOLS_CSS = """
-.intro{color:#454e57;max-width:640px;margin:0 0 24px}
+.why{color:var(--muted);margin:0 0 14px;font-size:14.5px}
 .cact form{display:flex;gap:8px;flex-wrap:wrap;width:100%}.cact button{min-height:44px}
-.cact input[type=text]{font:inherit;flex:1;min-width:180px;padding:9px 11px;border:1px solid #cbd2d8;border-radius:4px}
+.cact input[type=text]{font:inherit;flex:1;min-width:180px;padding:9px 11px;border:1px solid var(--line2);border-radius:10px}
 .pick{display:flex;flex-direction:column;gap:8px;margin:0 0 12px;width:100%}
-.pick label{border:1px solid #cbd2d8;border-radius:4px;padding:9px 14px;cursor:pointer;background:#fff}
+.pick label{border:1px solid var(--line2);border-radius:10px;padding:9px 14px;cursor:pointer;background:var(--surface)}
 .pick input{margin-right:8px}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 button[disabled]{opacity:.5;cursor:default}
-pre.log{background:#fff;border:0;border-radius:6px;padding:14px 16px;margin:0 0 20px;overflow-x:auto;
+pre.log{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:0 0 20px;overflow-x:auto;
   white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5;max-height:520px;overflow-y:auto}
 """
 
@@ -2885,7 +3060,7 @@ def start_job(name, title=""):
     if not _run_lock.acquire(blocking=False):
         return "Curator is busy with a run. Try again when it has finished."
     _job.update(what=label, started=time.time(), ended=0.0, error="")
-    page = "your rules page" if name == "try" else "tools page"
+    page = "family rules page" if name == "try" else "tools page"
 
     def do():
         try:
@@ -2954,9 +3129,8 @@ def _tool_form(action, button, fields="", off=False, cls=""):
 def render_tools(problem=""):
     busy = _run_lock.locked()
     running = busy and _job["what"] and not _job["ended"]
-    h = [menu("/tools"), f'<div class="intro">Run Curator now, try it on one title, and choose what it may change. One '
-         f'job runs at a time, and a run started here keeps to the same nightly limits'
-         f'{"" if JUDGE == "rules" else " and monthly budget"}.</div>']
+    h = [menu("/tools"), f'<p class="why">Run Curator now, test one title, and choose what it may change. One job at a '
+         f'time, within the nightly limits{"" if JUDGE == "rules" else " and monthly budget"}.</p>']
     if problem:
         h.append(pk.banner(esc(problem), "error"))
     if running:
@@ -2978,21 +3152,20 @@ def render_tools(problem=""):
     cs = [pk.card(esc(title), esc(what), action=_tool_form("run", button, f'<input type="hidden" name="do" value="{name}">', busy,
                                                           "primary" if name == "run" else ""))
           for name, (title, button, what, _) in tool_jobs().items()]
-    cs.insert(1, pk.card("Try one title", "Judges one title again, now. Type it exactly as your media server shows it."
-                         + (" On live it also writes that title's parent tip. The Your rules page has the same try, "
-                            "and shows the answer beside the one before." if JUDGE != "rules" else ""),
-                         action=_tool_form("run", "Try it", '<input type="hidden" name="do" value="only">'
+    cs.insert(1, pk.card("Test one title", "Judges one title again, now. Type it as your media server shows it."
+                         + (" The Family rules page shows the answer beside the one before." if JUDGE != "rules" else ""),
+                         action=_tool_form("run", "Test", '<input type="hidden" name="do" value="only">'
                                            '<input type="text" name="title" maxlength="200" aria-label="Title" required>', busy)))
     cs.append(pk.card("Restart Curator", "Starts Curator again, as restarting its container does. Takes a few seconds.",
                       action=_tool_form("restart", "Restart", off=busy)))
     h.append(pk.cards(cs))
-    h.append(pk.section("Going live"))
+    h.append(pk.section("Going live", anchor="live"))
     if SAVED:
         now = live_now()
         picks = "".join(f'<label><input type="radio" name="choice" value="{c}"{" checked" if c == now else ""}>{esc(text)}</label>'
                         for c, text, _, _ in LIVE_CHOICES)
-        h.append(pk.cards([pk.card("What Curator may change", "Start on preview, read the log of a run, then go live one step "
-                                   "at a time. Curator restarts when you change this.",
+        h.append(pk.cards([pk.card("What Curator may change", "Start on preview, read a run's log, then go live one step at "
+                                   "a time. Curator restarts when you change this.",
                                    action=_tool_form("live", "Change", '<fieldset class="pick"><legend class="vh">What Curator '
                                                      f'may change</legend>{picks}</fieldset>', busy))]))
     else:
@@ -3003,23 +3176,31 @@ def render_tools(problem=""):
     h.append(f'<pre class="log">{esc(chr(10).join(lines)) or "Nothing has been logged since Curator started."}</pre>'
              '<p class="small">The newest 300 lines since Curator last started. Your container app or '
              '<code>docker logs curator</code> shows all of it.</p>')
-    return pk.page("Curator tools", "".join(h), sub="Run, check and switch on", css=TOOLS_CSS + firstrun.BRAND_CSS, width=720,
+    return pk.page("Tools", "".join(h), sub="Run, check and switch on", css=TOOLS_CSS, width=760,
                    refresh="5" if running else None)
 
 
 def menu(current):
-    """The row of links under each page's title. Age groups and Settings only where this Curator has them; a
-    Curator set up by environment variables is changed there, so it has no Settings page."""
-    nav = pk.nav([("/", "To decide"), ("/find", "Labelled titles"), ("/rules", "Your rules"), ("/tips", "Parent tips")]
-                 + ([("/ages", "Age groups")] if AGE_GROUPS else []) + [("/tools", "Tools")]
-                 + ([("/settings", "Settings")] if SAVED else []) + [("/updates", "Updates")], current)
+    """The menu in each page's top bar: the everyday pages, with the number waiting beside Review, a search for
+    any title, and the rest under the button at the end. Age groups and Settings only where this Curator has
+    them; a Curator set up by environment variables is changed there, so it has no Settings page."""
+    nav = pk.nav([("/", "Review", len(waiting_titles()[0])), ("/find", "Library"), ("/rules", "Family rules"),
+                  ("/tips", "Parent tips")] + ([("/ages", "Age groups")] if AGE_GROUPS else []), current,
+                 more=[("/tools", "Tools")] + ([("/settings", "Settings")] if SAVED else []) + [("/updates", "Updates")],
+                 search=('<form class="search" method="get" action="/find" role="search">'
+                         f'<input type="search" name="q" maxlength="{FIND_MAX}" aria-label="Find a title" '
+                         'placeholder="Find a title"><button tabindex="-1">Find</button></form>'))
     # The banner when a newer version is out; not on Settings, where Dismiss would lose what was typed.
     return nav + ("" if current in ("/settings", "/updates") else UPDATES.banner(current))
 
 
+# updates.py is shared word for word with PlaylistMaker, whose pages are light, so the dark command box is set here
+UPDATES_CSS = "pre.cmd{background:var(--surface);border-color:var(--line2);border-radius:10px}"
+
+
 def render_updates():
     return pk.page("Updates", menu("/updates") + UPDATES.page(), sub=f"Curator {esc(UPDATES.version)}",
-                   css=updates.PAGE_CSS + firstrun.BRAND_CSS, width=720)
+                   css=updates.PAGE_CSS + UPDATES_CSS, width=760)
 
 
 def render_live_confirm(choice):
@@ -3036,12 +3217,12 @@ def render_live_confirm(choice):
             + _tool_form("live", "Yes, switch it on", f'<input type="hidden" name="choice" value="{esc(choice)}">'
                          '<input type="hidden" name="sure" value="1">', cls="primary")
             + '<a href="/tools">Cancel</a></div>')
-    return pk.page("Curator tools", body, sub="Going live", css=TOOLS_CSS + firstrun.BRAND_CSS, width=720)
+    return pk.page("Tools", body, sub="Going live", css=TOOLS_CSS, width=760)
 
 
 def restarting_page(what):
-    return pk.page("Curator tools", pk.banner(esc(what), "ok") + "<p>This page comes back in a few seconds.</p>",
-                   sub="Restarting", css=TOOLS_CSS + firstrun.BRAND_CSS, width=720, refresh="8;url=/tools")
+    return pk.page("Tools", pk.banner(esc(what), "ok") + "<p>This page comes back in a few seconds.</p>",
+                   sub="Restarting", css=TOOLS_CSS, width=760, refresh="8;url=/tools")
 
 
 class DecideHandler(pk.PageHandler):
@@ -3072,7 +3253,7 @@ class DecideHandler(pk.PageHandler):
     def login_needed(self, ask=None):
         """Replies and returns True unless this request may use the pages: the page login, or with no page
         password the code from the log. `ask` says which code page to show ("page" or "settings"); without it
-        the answer is a plain 401, for the decide page's script."""
+        the answer is a plain 401, for the Review page's script."""
         if PAGE_LOGIN:
             ok = basic_ok(self.headers.get("Authorization"))
             if ok:
@@ -3095,6 +3276,16 @@ class DecideHandler(pk.PageHandler):
             return self.reply(200, metrics_text(), "text/plain; version=0.0.4")
         if path == "/favicon.ico":
             return self.reply(200, firstrun.LOGO, "image/svg+xml", firstrun.ICON_HEADERS)
+        if path.startswith("/poster/"):
+            name = path[8:]
+            if not POSTER_NAME.fullmatch(name):
+                return False
+            if firstrun.refused_host(self, PAGE_HOSTS) or self.login_needed():
+                return
+            data, ctype = poster_bytes(name)
+            if data is None:    # the plain picture isn't kept, so the real poster shows once it can be fetched
+                return self.reply_bytes(200, POSTER_PLACEHOLDER.encode(), ctype, {"Cache-Control": "no-store"})
+            return self.reply_bytes(200, data, ctype, {"Cache-Control": "private, max-age=86400"})
         if path not in ("/", "/find", "/rules", "/tips", "/settings", "/ages", "/tools", "/updates") or (path == "/settings" and not SAVED) or (path == "/ages" and not AGE_GROUPS):
             return False
         if firstrun.refused_host(self, PAGE_HOSTS) or self.login_needed("settings" if path == "/settings" else "page"):
@@ -3168,9 +3359,9 @@ class DecideHandler(pk.PageHandler):
                 answers.pop(key, None)
             save("answers.json", answers)
             result = apply_now(key, d, label, found)
-            log(f"decide page: {title_of(d)} -> {label or 'undone'}; {result}")
+            log(f"review page: {title_of(d)} -> {label or 'undone'}; {result}")
         except Exception as e:
-            log(f"decide page failed for {title_of(d)}: {type(e).__name__}: {e}")
+            log(f"review page failed for {title_of(d)}: {type(e).__name__}: {e}")
             return self.refused(502, f"Couldn't update {NAME}; see the Curator log.", page)
         finally:
             _run_lock.release()
@@ -3179,7 +3370,7 @@ class DecideHandler(pk.PageHandler):
         self.reply(303, "", headers={"Location": back_to(form)})
 
     def refused(self, status, text, render=render_page):
-        """Why a button did nothing: plain text for the decide page's script, which shows it in the card;
+        """Why a button did nothing: plain text for the Review page's script, which shows it in the card;
         otherwise the page again with the reason at the top, so a form without the script isn't left on a bare
         line of text."""
         if "js=1" in self.path:
@@ -3187,7 +3378,7 @@ class DecideHandler(pk.PageHandler):
         self.reply(status, render(text), pk.HTML)
 
     def post_leave_out(self, form):
-        """The decide page's one button for a long list, and the button that takes it back. The count the
+        """The Review page's one button for a long list, and the button that takes it back. The count the
         button showed comes along: when the list has changed since, nothing is done and the page says so."""
         again = bool(form.get("again"))
         n = form.get("n", "")
@@ -3214,13 +3405,13 @@ class DecideHandler(pk.PageHandler):
                 else:
                     decisions[k]["left_out"] = True
             save("decisions.json", decisions)
-            log(f"decide page: {len(keys)} titles " + ("wait for an answer again" if again else "left out of Kids in one go"))
+            log(f"review page: {len(keys)} titles " + ("wait for an answer again" if again else "left out of Kids in one go"))
         finally:
             _run_lock.release()
         self.reply(303, "", headers={"Location": "/"})
 
     def post_rules(self, path, form):
-        """The Your rules page's buttons: Save, back to the file or the built-in rules, a try on one title, and
+        """The Family rules page's buttons: Save, back to the file or the built-in rules, a try on one title, and
         judging the earlier titles again (or stopping that). None of them is there with the Simple rules."""
         if JUDGE == "rules" or path not in ("/rules", "/rules/reset", "/rules/try", "/rules/again"):
             return self.reply(404, "not found")
@@ -3248,21 +3439,21 @@ class DecideHandler(pk.PageHandler):
                     if [d.pop("was") for d in decisions.values() if "was" in d]:
                         save("decisions.json", decisions)
                 save("rules.json", state)
-                log("your rules page: judging the earlier titles again " + ("stopped" if form.get("stop") else "asked for"))
+                log("family rules page: judging the earlier titles again " + ("stopped" if form.get("stop") else "asked for"))
             else:
                 changed = save_page_rules(text)
                 what = "rules saved" if path == "/rules" else "the page's rules set aside"
-                log(f"your rules page: {what}" + ("" if changed else " (no change to what is sent)"))
+                log(f"family rules page: {what}" + ("" if changed else " (no change to what is sent)"))
                 did = "saved" if path == "/rules" else "reset"
         except (OSError, SystemExit) as e:
-            log(f"your rules page failed: {type(e).__name__}: {e}")
+            log(f"family rules page failed: {type(e).__name__}: {e}")
             return self.reply(500, render_rules(f"Couldn't save: {e}", typed=text), pk.HTML)
         finally:
             _run_lock.release()
         self.reply(303, "", headers={"Location": f"/rules?did={did}"})
 
     def post_try(self, form):
-        """Try on the Your rules page: part of a name is enough when it fits one judged title."""
+        """Try on the Family rules page: part of a name is enough when it fits one judged title."""
         q = " ".join(form.get("title", "").split())[:FIND_MAX]
         if MODE != "live":
             return self.reply(409, render_rules(f"Curator is in preview, where nothing is sent to {WHO}. Go live on "
@@ -3282,7 +3473,7 @@ class DecideHandler(pk.PageHandler):
         problem = start_job("try", q)
         if problem:
             return self.reply(503, render_rules(problem), pk.HTML)
-        self.reply(303, "", headers={"Location": "/rules#try"})
+        self.reply(303, "", headers={"Location": "/rules#tried"})
 
     def post_tips(self, form):
         """The Parent tips page's buttons. Only kids titles have a tip, and none with the Simple rules."""
@@ -3331,7 +3522,7 @@ def serve_page():
     pk.start_server(PAGE_PORT, DecideHandler)
     if SAVED:
         threading.Thread(target=_restart_after_save, daemon=True).start()
-    log(f"decide page on :{PAGE_PORT}" + (f" ({PAGE_URL})" if PAGE_URL else "")
+    log(f"Review page on :{PAGE_PORT}" + (f" ({PAGE_URL})" if PAGE_URL else "")
         + (", login needed" if PAGE_LOGIN else ""))
     if PAGE_HASH and ENV.get("PAGE_PASSWORD"):
         log("the page password saved on the setup page is in use; PAGE_PASSWORD in the environment is ignored")
@@ -3365,12 +3556,12 @@ def new_in_kids(moves, decisions):
 
 
 def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(), ages=None, new_kids=()):
-    """The weekly email as (subject, plain text, HTML): a short summary and a link to the decide page.
+    """The weekly email as (subject, plain text, HTML): a short summary and a link to the Review page.
     `new_kids`: new_in_kids(), listed with their tips when a model writes them."""
     n_kids = sum(1 for d in recent if d["verdict"] == "kids")
     to_kids = sum(1 for mv in moves if "kids" in mv["to"].lower())   # "to" is the library name
-    subject = f"{NAME} kids library: {pending} title{'s' if pending != 1 else ''} to decide" if pending \
-        else f"{NAME} kids library: nothing to decide this week"
+    subject = f"{NAME} kids library: {pending} title{'s' if pending != 1 else ''} to review" if pending \
+        else f"{NAME} kids library: nothing to review this week"
     spend = (f"Claude usage this month: {usage['calls']} titles judged, ${usage['usd']:.2f} of the ${MONTHLY_BUDGET_USD:.2f} budget."
              if JUDGE == "claude" else "The rules decide; no model is used." if JUDGE == "rules"
              else f"The model {LLM_MODEL} judged {usage['calls']} titles this month"
@@ -3385,7 +3576,7 @@ def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(
     unfixed = [e for e in matches if not e["result"].startswith(("fixed", "split"))]
     if matches:
         week += f" Fixed {n_fixed} wrong {NAME} match{'es' if n_fixed != 1 else ''}."
-    where = f"Decide them here: {PAGE_URL}" if PAGE_URL else "Decide them on Curator's page."
+    where = f"Review them here: {PAGE_URL}" if PAGE_URL else "Review them on Curator's Review page."
     text = [subject, "", (where if pending else "Nothing is waiting for you."), "", week, spend]
     text += [f"{NAME} has the wrong match and Curator could not fix it: {e['library']} '{e['folder']}' shows as {e['was']}, "
              f"should be {e['want']} ({e['result']})" for e in unfixed]
@@ -3402,11 +3593,11 @@ def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(
         text += (["", "New in Kids this week:"] + [f"- {t}" + ("" if tip is None else f": {tip or 'nothing to flag.'}")
                                                     for t, tip in shown] + ([rest] if rest else []))
 
-    h = [pk.tiles([("To decide", pending, pk.AMBER if pending else pk.GREY), ("Judged for kids", n_kids, pk.INK),
+    h = [pk.tiles([("To review", pending, pk.AMBER if pending else pk.GREY), ("Judged for kids", n_kids, pk.INK),
                    ("Judged not for kids", len(recent) - n_kids, pk.INK), ("Titles moved", len(moves), pk.INK)])]
     if pending:
         h.append(f'<p style="margin:0">{pending} title{"s wait" if pending != 1 else " waits"} for you: ones {WHO} wasn\'t '
-                 "sure about, or ones in a Kids library it doubts. Open the page and choose for each one.</p>")
+                 "sure about, or ones in a Kids library it judged not for kids. Choose for each on the Review page.</p>")
     else:
         h.append('<p style="margin:0">Nothing is waiting for you.</p>')
     if shown:
@@ -3428,7 +3619,7 @@ def render_report(recent, moves, kids_total, usage, pending, matches=(), logos=(
                            f"{'Edit &rarr; Logo' if IS_PLEX else 'Edit images'}.", "warn"))
     h.append(pk.footer(f"{esc(week)}<br>{esc(spend)}"))
     html = pk.email_html(f"{NAME} kids library", f'Curator, the week to {dt.datetime.now(TZ).strftime("%A %d %B")}', "".join(h),
-                         button_to=("Decide now", PAGE_URL) if pending and PAGE_URL else None)
+                         button_to=("Review now", PAGE_URL) if pending and PAGE_URL else None)
     return subject, "\n".join(text), html
 
 
@@ -3504,8 +3695,8 @@ def main():
             if CLAUDE_URL else ""
         log("who decides: " + ("Claude" + via if JUDGE == "claude" else f"the model {LLM_MODEL or '(LLM_MODEL not set)'} at {LLM_URL or '(LLM_URL not set)'}"
                                 + (", Claude when it doesn't answer" + via if FALLBACK else "")))
-        log("family rules: " + {"page": "from the Your rules page", "file": f"from {POLICY_FILE}",
-                                "default": "built-in default (write your own on the Your rules page)"}[POLICY_FROM])
+        log("family rules: " + {"page": "from the Family rules page", "file": f"from {POLICY_FILE}",
+                                "default": "built-in default (write your own on the Family rules page)"}[POLICY_FROM])
     if JUDGE != "claude" and LOGO_CHECK != "off":
         log("the logo check needs Claude and is skipped")
     if AGE_GROUPS:

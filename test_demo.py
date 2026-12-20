@@ -35,24 +35,26 @@ class Demo(unittest.TestCase):
     def test_pages(self):
         self.assertEqual(demo.curator.NAME, "Plex")
         page = get("/")
-        for part in ("7 of 508 titles are waiting", "looked at <b>508</b> titles", "it would move <b>2</b> into Kids",
-                     "PG \u00b7 Animation, Adventure", "Now in Kids Movies", "Now in TV Shows", "for kids, from age 7",
-                     "sorted by itself this week (", "One crash near the end", "In your Kids library, Curator has doubts", "Keep in Kids", "Captain Marmalade", "Rated G, but from the 1980s", "Not rated", "Parent tip", "Your recent decisions", 'href="/settings"'):
+        for part in ("7 titles need you. The rest of 508 are sorted.", ">would move into Kids</div>",
+                     '<span class="rt">PG</span>Animation, Adventure', "In Kids Movies", "In TV Shows", "For kids, from age 7",
+                     "Sorted automatically this week <span>", "One crash near the end", "Flagged in Kids", "Keep in Kids",
+                     "Captain Marmalade", "Rated G, but from the 1980s", '<span class="rt">NR</span>', "Parent tip",
+                     "Recent decisions", 'href="/settings"', '<img src="/poster/'):
             self.assertIn(part, page)
         self.assertNotIn("leave-out", page)                 # Claude's few unsure titles get an answer each
         self.assertIn("xxxx-xxxx", get("/code"))
-        self.assertIn("Decide now", get("/email"))
+        self.assertIn("Review now", get("/email"))
         self.assertIn("Curator, the week to Sunday 11 January", get("/email"))      # not today: the pictures must not change daily
-        self.assertIn("Curator settings", get("/settings"))
+        self.assertIn("<h1>Settings</h1>", get("/settings"))
         ages = get("/ages")
-        for part in ("From age 4", "From age 7", "Tiny Tractors", "your choice", "Preview: this is what Curator would label",
-                     "A child of 7 to 9", "age-4, age-7, age-10", "Older than the rating says (1)",
-                     "Wren and the Winter Wolves", "Younger than the rating says (", "Wait until age labels are live"):
+        for part in ("From age 4", "From age 7", "Tiny Tractors", "Your choice", "Preview: nothing is labelled yet",
+                     "A child of 7 to 9", "age-4, age-7, age-10", "Older than the rating says <b>1</b>",
+                     "Wren and the Winter Wolves", "Younger than the rating says <b>", "Wait until age labels are live"):
             self.assertIn(part, ages)
         self.assertNotIn("Ledger of Smoke", ages)                           # a not-kids title has no age group
         tips = get("/tips")
         for part in ("Parent tips", "The storm at sea about an hour in", "a fox chasing the friends",
-                     "The lion roars right at the screen", "your tip", "Remove my tip", "at the top of its title's summary"):
+                     "The lion roars right at the screen", "Your tip", "Remove my tip", "at the top of each title's summary"):
             self.assertIn(part, tips)
         self.assertNotIn("Harbour Street", tips)                            # not for kids: no tip
         self.assertIn("No tip", get("/tips?q=tiny"))                       # a gentle one, found to write a tip for
@@ -72,13 +74,13 @@ class Demo(unittest.TestCase):
         self.assertNotIn("real.example.com", get("/setup?step=server"))
 
     def test_clicks_stay_in_the_demo(self):
-        self.assertIn("6 of 508 titles are waiting", post("/decide", key="demo-2", label="kids"))
-        self.assertIn("7 of 508 titles are waiting", post("/undo", key="demo-2"))
+        self.assertIn("6 titles need you. The rest of 508", post("/decide", key="demo-2", label="kids"))
+        self.assertIn("7 titles need you. The rest of 508", post("/undo", key="demo-2"))
         found = get("/find")                                                # your labels, and a search
         for part in ("Pip and the Paper Boat", "The Quiet Orchard", "Your label: for kids", "Clear my label"):
             self.assertIn(part, found)
         self.assertIn("Balloon Day", get("/find?q=balloon"))
-        self.assertIn("Labelled titles", post("/decide", key="demo-sure-8", label="not-kids", **{"from": "find", "q": "balloon"}))
+        self.assertIn("<h1>Library</h1>", post("/decide", key="demo-sure-8", label="not-kids", **{"from": "find", "q": "balloon"}))
         page = post("/age", key="demo-sure-4", group="7")                   # Tiny Tractors, moved up a group
         self.assertIn("3 in age-4, 4 in age-7", page)
         self.assertIn("4 in age-4, 3 in age-7", post("/age", key="demo-sure-4", group=""))
@@ -98,11 +100,11 @@ class Demo(unittest.TestCase):
 
     def test_your_rules_page_saves_and_tries_inside_the_demo(self):
         page = get("/rules")
-        for part in ("Saved on this page.", "judge a G or PG from before 1985", "The children: ages 4 and 7.",
-                     "Older films</button>", "Try them on one title", "were judged before your rules last changed",
-                     "Changed by your new rules (1)", "The Hollow at Bramble Hill", "Before: for kids.",
-                     "A kids rating, but not for your kids (2)", "The Scarecrow&#x27;s Lantern",
-                     "No kids rating, but fine for your kids (2)", "Mabel&#x27;s Travelling Zoo"):
+        for part in ("Saved on this page", "judge a G or PG from before 1985", "Children: ages 4 and 7",
+                     "Older films</button>", "Test a title", "titles judged before your last change",
+                     "Changed by new rules <b>1</b>", "The Hollow at Bramble Hill", "Before: for kids.",
+                     "Kids rating, kept out <b>2</b>", "The Scarecrow&#x27;s Lantern",
+                     "No kids rating, let in <b>2</b>", "Mabel&#x27;s Travelling Zoo"):
             self.assertIn(part, page)
         self.assertIn("Saved. Titles judged", post("/rules", rules="Only films about boats."))
         self.assertIn(">Only films about boats.</textarea>", get("/rules"))
@@ -114,11 +116,11 @@ class Demo(unittest.TestCase):
                 break
             time.sleep(0.05)
         page = get("/rules")
-        self.assertIn("The Great Marble Race (2023)", page)
+        self.assertIn('The Great Marble Race <span class="yr">2023</span>', page)
         self.assertIn("The demo asks no model", page)
         self.assertIn("demo: The Great Marble Race would be judged again here", "\n".join(demo.curator.LOG_LINES))
-        self.assertIn("Judging again:", post("/rules/again"))
-        self.assertIn("were judged before your rules last changed", post("/rules/again", stop="1"))
+        self.assertIn("Re-checking older answers", post("/rules/again"))
+        self.assertIn("titles judged before your last change", post("/rules/again", stop="1"))
 
     def test_updates_page_shows_a_made_up_version_and_asks_nobody(self):
         self.assertNotIn("is available", get("/"))        # the banner starts dismissed, so the pictures stay plain
@@ -166,11 +168,11 @@ class SimpleRulesDemo(unittest.TestCase):
 
     def test_one_button_for_the_long_list(self):
         page = self.ask()
-        for part in ("10 of 508 titles are waiting", "The rules weren", "Until you choose: not for kids",
+        for part in ("10 titles need you. The rest of 508", "The rules weren", "where a title stays until you choose",
                      "yours to decide", "Leave all 8 out of Kids"):
             self.assertIn(part, page)
         self.assertIn("Yes, leave 8 out of Kids", self.ask("/leave-out", n="8"))
         page = self.ask("/leave-out", n="8", sure="1")
-        for part in ("2 of 508 titles are waiting", "You left 8 titles out of Kids in one go", "Keep in Kids"):
+        for part in ("2 titles need you. The rest of 508", "You left 8 titles out of Kids in one go", "Keep in Kids"):
             self.assertIn(part, page)
-        self.assertIn("10 of 508 titles are waiting", self.ask("/leave-out", again="1"))
+        self.assertIn("10 titles need you. The rest of 508", self.ask("/leave-out", again="1"))

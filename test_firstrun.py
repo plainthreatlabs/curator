@@ -52,8 +52,7 @@ class Brand(unittest.TestCase):
         import xml.dom.minidom
         self.assertEqual(xml.dom.minidom.parseString(fr.LOGO).documentElement.tagName, "svg")
         for page in (fr.code_page(), fr.code_page(True), fr.done_page(), fr.done_page(True)):
-            self.assertIn("h1::before", page)
-            self.assertIn("data:image/svg+xml,%3Csvg", page)
+            self.assertIn('<a class="brand" href="/"><img src="data:image/svg+xml,%3Csvg', page)
 
     def test_the_done_page_names_preview_jsonl_only_when_something_would_be_sent(self):
         self.assertIn("would be sent to Claude", fr.done_page(judge="claude"))
@@ -996,7 +995,7 @@ class Steps(unittest.TestCase):
         self.assertEqual((w.kind, w.roots, w.first_open()), ("plex", {"radarr": ["/movies", "/movies-kids"]}, "review"))
         page = fr.render(w, "options")
         self.assertIn('action="/settings/options"', page)
-        self.assertIn("Curator settings", page)
+        self.assertIn("<h1>Settings</h1>", page)
         self.assertNotIn("long enough", page)
         # a server that no longer answers: the page opens on that step
         fr.check_server = lambda *a: (_ for _ in ()).throw(fr.Problem("gone"))

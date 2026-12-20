@@ -142,7 +142,7 @@ Curator sorts the titles; who may open which library is set on your media server
 
 ## Changing an answer later
 
-Open **Settings** in the row of links at the top of Curator's page. It shows the same summary, in two parts
+Open **Settings** in the ☰ menu at the top right of Curator's page. It shows the same summary, in two parts
 (**Connections and schedule** and **What Curator does**), with a **Change** link beside each answer. A feature you haven't
 switched on says in one line under it what it would do for you, with a link to its guide. Saving restarts
 Curator with the new answer.

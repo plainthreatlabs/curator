@@ -62,10 +62,10 @@ Connect, Webhook):
 
 For anyone deciding whether Curator is worth keeping.
 
-Since 1.7.0 the decide page counts what the last run looked at: how many titles are for kids, how many are
+Since 1.7.0 the Review page counts what the last run looked at: how many titles are for kids, how many are
 not, how many it would move, and how many wait for you.
 
-Since 1.8.0 the Your rules page lists the titles with a kids rating that your rules kept out, with the reason
+Since 1.8.0 the Family rules page lists the titles with a kids rating that your rules kept out, with the reason
 for each (a scary scene, a sad death).
 
 The plan is the same counts in the weekly email after the first run. Nothing is changed by it; it reads what

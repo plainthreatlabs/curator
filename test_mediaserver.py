@@ -3,10 +3,13 @@
     python -B -m unittest -v test_mediaserver
 """
 
+import http.server
 import os
 import ssl
 import tempfile
+import threading
 import unittest
+import urllib.error
 import urllib.request
 from unittest import mock
 
@@ -48,6 +51,106 @@ class Fake:
     def __call__(self, path, method="GET", body=None, **params):
         self.sent.append((method, path, body, params))
         return self.answers.get((method, path.split("?")[0]), {})
+
+
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 100
+
+
+class Answer:
+    """Stands in for urlopen's answer: the bytes it gives, read with a limit as fetch_image reads."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def read(self, n=-1):
+        return self.data if n < 0 else self.data[:n]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class Posters(unittest.TestCase):
+    """A title keeps its poster's address; the poster is fetched small, only from the server's own poster
+    address, with a short timeout, and only when it really is a picture of a sensible size."""
+
+    def fetch(self, server, thumb, data=JPEG):
+        with mock.patch.object(ms.NO_REDIRECTS, "open", return_value=Answer(data)) as op:
+            out = server.poster(thumb)
+        return out, op
+
+    def test_plex_keeps_the_address_and_lets_plex_make_it_small(self):
+        plex = ms.Plex("http://p:32400", "tok")
+        self.assertEqual(plex.title({"ratingKey": "5", "thumb": "/library/metadata/5/thumb/1700"})["thumb"],
+                         "/library/metadata/5/thumb/1700")
+        out, op = self.fetch(plex, "/library/metadata/5/thumb/1700")
+        self.assertEqual(out, JPEG)
+        req, kw = op.call_args[0][0], op.call_args[1]
+        self.assertTrue(req.full_url.startswith("http://p:32400/photo/:/transcode?width=240&height=360"))
+        self.assertIn("url=%2Flibrary%2Fmetadata%2F5%2Fthumb%2F1700", req.full_url)
+        self.assertEqual(req.get_header("X-plex-token"), "tok")
+        self.assertEqual(kw["timeout"], ms.POSTER_TIMEOUT)
+
+    def test_jellyfin_keeps_the_address_of_its_primary_image(self):
+        jf = ms.Jellyfin("http://j:8096", "key")
+        it = {"Id": "abc123", "Type": "Movie", "ImageTags": {"Primary": "f00d"}}
+        self.assertEqual(jf.title(it)["thumb"], "/Items/abc123/Images/Primary?tag=f00d")
+        self.assertIsNone(jf.title({"Id": "abc123", "Type": "Movie"})["thumb"])         # no poster on the server
+        out, op = self.fetch(jf, "/Items/abc123/Images/Primary?tag=f00d")
+        self.assertEqual(out, JPEG)
+        self.assertEqual(op.call_args[0][0].full_url,
+                         "http://j:8096/Items/abc123/Images/Primary?tag=f00d&maxWidth=240&maxHeight=360&quality=85")
+
+    def test_only_a_posters_own_address_is_fetched(self):
+        plex, jf = ms.Plex("http://p:32400", "tok"), ms.Jellyfin("http://j:8096", "key")
+        for server, thumb in ((plex, "/library/sections/1/all"), (plex, "http://evil.example/x.jpg"),
+                              (plex, "/library/metadata/5/thumb/../../../x"), (plex, None), (jf, "/Users"),
+                              (jf, "/Items/abc/Images/Primary?tag=1&api_key=x"), (jf, "//evil.example/a")):
+            out, op = self.fetch(server, thumb)
+            self.assertIsNone(out, thumb)
+            op.assert_not_called()
+
+    def test_what_is_not_a_picture_or_too_big_is_refused(self):
+        plex = ms.Plex("http://p:32400", "tok")
+        for data in (b"<html>login</html>", b"\xff\xd8\xff" + b"0" * ms.POSTER_MAX):
+            with self.assertRaises(ValueError):
+                self.fetch(plex, "/library/metadata/5/thumb", data)
+        self.assertEqual(ms.image_type(b"\x89PNG\r\n\x1a\n...."), "image/png")
+        self.assertEqual(ms.image_type(b"RIFF\0\0\0\0WEBPVP8 "), "image/webp")
+        self.assertIsNone(ms.image_type(b"<svg"))
+
+
+class RedirectingServer(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/elsewhere"):
+            RedirectingServer.followed_with = self.headers.get("X-Plex-Token")
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(JPEG)
+            return
+        self.send_response(302)
+        self.send_header("Location", f"http://127.0.0.1:{self.server.server_port}/elsewhere")
+        self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+class Redirects(unittest.TestCase):
+    def test_a_poster_request_is_not_redirected_with_the_key(self):
+        RedirectingServer.followed_with = None
+        srv = http.server.HTTPServer(("127.0.0.1", 0), RedirectingServer)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            plex = ms.Plex(f"http://127.0.0.1:{srv.server_port}", "tok")
+            with self.assertRaises(urllib.error.HTTPError):
+                plex.poster("/library/metadata/5/thumb/1")
+            self.assertIsNone(RedirectingServer.followed_with)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 class Choosing(unittest.TestCase):

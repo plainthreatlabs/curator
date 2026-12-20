@@ -41,7 +41,7 @@ container, `localhost` is the container itself. Saving restarts Curator in previ
 
 ## 4. Try it
 
-Open **Tools** at the top of Curator's page and press **Run now**; the log shows on the same page.
+Open **Tools** in the ☰ menu at the top right of Curator's page and press **Run now**; the log shows on the same page.
 Or from the terminal, where the run's output prints:
 
 ```sh
@@ -54,7 +54,7 @@ model, `data/preview.jsonl` holds exactly what would be sent; with Simple there 
 
 ## Your family's rules
 
-Curator starts with built-in rules. With Claude or a model, write your own on Curator's **Your rules**
+Curator starts with built-in rules. With Claude or a model, write your own on Curator's **Family rules**
 page: no file is needed, and a change needs no restart. See
 [Your family's rules](features.md#your-familys-rules).
 

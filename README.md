@@ -11,7 +11,7 @@ following rules you write in plain language; see [Who decides](#who-decides).
 It starts in preview: it lists what it would do and changes nothing on your server until you switch it to
 live. With Claude it stops at a monthly budget you set (US$1 unless you change it).
 
-<img src="docs/images/decide.png" width="520" alt="Curator's page: 7 of 508 titles wait for a decision. Two in the Kids library it has doubts about, each with its rating, genres, the reason, Keep in Kids and Take out, then five it wasn't sure of, each with For kids and Not for kids">
+<img src="docs/images/decide.png" width="520" alt="Curator's Review page: 7 titles need you, the rest of 508 are sorted. Two flagged in the Kids library, each with its poster, rating, genres, the reason, Keep in Kids and Take out, then five undecided ones, each with For kids and Not for kids">
 
 It is a small Python program in one container. It is not affiliated with Plex, Jellyfin, Emby, Anthropic,
 Radarr, Sonarr or Tautulli.
@@ -25,13 +25,13 @@ sorting each title.
 | | A Kids folder you fill by hand | With Curator |
 |---|---|---|
 | How many titles need you | Every one | Only the ones Curator isn't sure of. Its page counts them against what it looked at (7 of 508 in the picture above), and gives each one's rating, genres and the reason, so an answer takes seconds, on a phone too |
-| The titles you already sorted | Stay where you put them | Stay where you put them: Curator never takes a title out of a Kids library by itself, unless it has an adult rating (PG-13, R, TV-MA and so on). One it has doubts about waits on its page with **Keep in Kids** and **Take out** |
+| The titles you already sorted | Stay where you put them | Stay where you put them: Curator never takes a title out of a Kids library by itself, unless it has an adult rating (PG-13, R, TV-MA and so on). One it flags waits on the Review page with **Keep in Kids** and **Take out** |
 | Changing your mind about one title | Move its files, or change its tag, by hand | Find it on Curator's page and press **For kids** or **Not for kids**: it is moved, and stays your choice even after a move or a new file |
 | A title someone else adds or requests | Usually lands in the main folder (the default root folder in Radarr, Sonarr and request apps) until you move it | Sorted overnight once Curator is live, and moved through Radarr/Sonarr so their records stay right |
 | The library you already have | Sorted one title at a time | Gone through in the first nights after you switch Curator to live; preview lists what it would do first |
 | An old film rated G that frightens a four-year-old, or a film with no rating at all | The rating decides, here and in the servers' own parental limits: let in, or blocked | With Claude or a model of your own, judged on what happens in it; the ones it isn't sure of wait for you on a small page |
 | Knowing what's in a title before you press play | Nothing: a folder only says yes or no | With Claude or a model, a short [parent tip](docs/features.md#parent-tips) for each kids title with a scary or sad moment, such as *"A bright animated pirate adventure with songs and slapstick sword fights. A loud, dark storm at sea comes about an hour in, so a little one may want you close for that part."* All of them are on one page to read before movie night, where you can change one or drop it, and they can go at the top of each title's summary |
-| Rules of your own (nothing with a pet dying, anime only when it is made for children) | In your head, one title at a time; whoever else adds a title has to know them | Written once on the [Your rules](#your-rules) page in plain sentences. Every new title is judged by them, you can try them on one title, and the page lists what they caught that the rating missed |
+| Rules of your own (nothing with a pet dying, anime only when it is made for children) | In your head, one title at a time; whoever else adds a title has to know them | Written once on the [Family rules](#family-rules) page in plain sentences. Every new title is judged by them, you can try them on one title, and the page lists what they caught that the rating missed |
 | Children of different ages | A library per age, with a folder to pick for every new title, or tags added by hand for the youngest, which gets harder as the library grows | [Age groups](#age-groups): each child's account gets its own list from the one Kids library, labelled by Curator. Nothing moves, and a title in the wrong group is one choice on its page (Plex needs Plex Pass; with the Simple rules the age comes from the rating) |
 | Plex putting kids titles back in the main library | Found when someone notices | The leak sweep takes them out again (Plex only) |
 
@@ -50,8 +50,8 @@ The demo shows every page with made-up titles. It asks for no login, contacts no
 docker run --rm -p 127.0.0.1:8080:8080 ghcr.io/plainthreatlabs/curator python demo.py
 ```
 
-Open <http://localhost:8080> for the decide page, `/find` to find a title and label it, `/rules` for your
-rules and what they caught, `/tips` for the parent tips, `/setup` for the setup page, `/ages` for age groups,
+Open <http://localhost:8080> for the Review page, `/find` (Library) to find a title and label it, `/rules` for
+the family rules and what they caught, `/tips` for the parent tips, `/setup` for the setup page, `/ages` for age groups,
 `/settings` and `/email`.
 The pictures in these guides come from it. The demo has no login, so it listens on this computer only.
 
@@ -62,7 +62,7 @@ the lot, add `-e JUDGE=rules` before the image's name.
 
 | | Plex | Jellyfin | Emby |
 |---|---|---|---|
-| Kids / not-kids decisions, your own labels, the decide page | yes | yes | yes |
+| Kids / not-kids decisions, your own labels, the Review page | yes | yes | yes |
 | Moves through Radarr/Sonarr | yes | yes | yes |
 | Parent tips in the summary | yes | yes | yes |
 | Age groups: a different set of titles for each child (optional) | yes, with Plex Pass | yes | yes |
@@ -86,7 +86,7 @@ Every night, in this order (step 5 is Plex only):
    asked again if the title's facts change.
 3. **Moves titles** between the main folder and the Kids folder by asking Radarr/Sonarr, so their records
    stay right. A title already in a Kids folder is only taken out by itself when it has an adult rating; any
-   other it doubts stays there and waits for you on its page.
+   other it judges not for kids stays there and waits for you on the Review page.
 4. **Writes parent tips** (with Claude or a model): for a kids title with a scary or sad moment, a short
    note on what the title is like and the part to know about. They are all on the **Parent tips** page,
    where you can change one or drop it; switched on, each one also goes at the top of the title's summary.
@@ -125,12 +125,12 @@ What is planned next is in [ROADMAP.md](ROADMAP.md).
 - **It learns from it.** With Claude or a model, your labelled titles are sent as examples of your taste, so
   it leans the same way on a sequel or a title like it.
 - **It leaves your sorting alone.** Curator never takes a title out of a Kids library by itself unless it has
-  an adult rating. One it has doubts about waits for you instead, with **Keep in Kids** and **Take out**.
+  an adult rating. One it flags waits for you instead, with **Keep in Kids** and **Take out**.
 
 Label a title either way:
 
-- **On Curator's page:** type part of its name in **Find any title** and press **For kids** or **Not for
-  kids**. **Labelled titles** in the menu lists the titles you labelled, each with **Clear my
+- **On Curator's page:** type part of its name in **Find a title** at the top and press **For kids** or **Not for
+  kids**. **Library** in the menu lists the titles you labelled, each with **Clear my
   label** (a label put on in the server shows there after the next nightly run). The page lists the titles Curator has judged,
   so in preview with Claude or a model it stays empty until you go live.
 - **On the server:** Plex: the labels `kids` and `not-kids`. Jellyfin and Emby: the tags `curator-kids` and
@@ -138,7 +138,7 @@ Label a title either way:
   TMDb, and `kids` is one of them. `LABEL_KIDS` and `LABEL_NOT_KIDS` change the names. Where to click on
   each server is in [Using each feature](docs/features.md#your-own-labels).
 
-<img src="docs/images/find.png" width="520" alt="The Labelled titles page: every title labelled by hand, with your label, Curator's call, and buttons to change or clear it">
+<img src="docs/images/find.png" width="520" alt="The Library page: every title labelled by hand, with its poster, with your label, Curator's call, and buttons to change or clear it">
 
 Curator's own calls show as `ai-kids` / `ai-not-kids`. On Jellyfin and Emby it adds them next to the tags
 already there and locks the item's tags, so a "replace all metadata" refresh can't drop them (the keyword
@@ -289,7 +289,7 @@ for:
 Steps 3, 5 and 6 of this list are optional and have a **Skip this step** button. Every address and key is
 tested when you press Continue, and the page says what to change when one doesn't work. Addresses can start
 with `https://`; for a certificate you made yourself, see `CA_FILE` under [Settings](#settings). Saving restarts Curator in preview mode. Then
-open **Tools** at the top of Curator's page and press **Run now** for a preview run; the log is on the same
+open **Tools** in the ☰ menu at the top right of Curator's page and press **Run now** for a preview run; the log is on the same
 page. The same from a terminal (its output prints right there):
 
 ```sh
@@ -314,7 +314,7 @@ publish it on that machine's LAN address in `compose.yaml` for the setup.
   can open the `curator` folder). It holds your keys: treat it like `.env`. Keys are never shown on a page again.
 - What is saved there takes the place of the same settings in `.env`; Curator's log lists which ones at
   start.
-- To change an answer later, open **Settings** at the top of Curator's page. It shows your answers, each with a
+- To change an answer later, open **Settings** in the ☰ menu at the top right of Curator's page. It shows your answers, each with a
   **Change** link to its step, and saving restarts Curator. It is behind the page login; with no page password it is
   behind the page code that Curator prints to its log. To start over, delete `data/settings.json` and restart Curator.
 - Going live (`MODE`, `MOVES`) is on the **Tools** page, next to Settings. The weekly email, `PAGE_URL` and
@@ -327,20 +327,20 @@ publish it on that machine's LAN address in `compose.yaml` for the setup.
 Copy `.env.example` to `.env` (`chmod 600 .env`), fill in the server, keys and the rest, and start Curator.
 With a media server set in `.env`, the setup page never appears.
 
-## Your rules
+## Family rules
 
-With Claude or a model, the **Your rules** page holds what counts as a kids title in your house, in plain
+With Claude or a model, the **Family rules** page holds what counts as a kids title in your house, in plain
 sentences: what is fine, what isn't, and a few titles you count each way. It starts from built-in rules, and
 ready-made lines (older films, scary villains, a death in the story, anime) go in with one press.
 
-<img src="docs/images/rules.png" width="560" alt="The Your rules page: the family's rules in a text box with ready-made lines under it, a try on one title, 8 titles judged before the rules last changed, and the titles the rules judged against their rating">
+<img src="docs/images/rules.png" width="560" alt="The Family rules page: the rules in a text box with ready-made lines under it, Test a title and Re-check older answers beside it, and the titles the rules judged against their rating">
 
-- **Save** takes effect at the next run. Nothing restarts, and there is no file to edit.
-- **Try them on one title:** type part of a name, and the page shows the answer beside the one the title had.
-- **Titles already judged:** new rules apply to titles judged from then on. One button has the earlier ones
+- **Save rules** takes effect at the next run. Nothing restarts, and there is no file to edit.
+- **Test a title:** type part of a name, and the page shows the answer beside the one the title had.
+- **Re-check older answers:** new rules apply to titles judged from then on. One button has the earlier ones
   judged again, with the count and the cost shown first. New titles still go first, your own labels stand,
-  and a title in Kids that the new rules doubt stays there and waits for you.
-- **What your rules caught** lists the titles with a kids rating that were kept out, and the ones without a
+  and a title in Kids that the new rules judge not for kids stays there and waits for you.
+- **Where your rules beat the rating** lists the titles with a kids rating that were kept out, and the ones without a
   kids rating that were let in: what a Kids folder filled by rating, or a rating limit on the server, gets
   wrong.
 
@@ -403,11 +403,11 @@ the model. Each decision records which one made it.
 a kids genre (`RULES_KIDS_GENRES`: Animation, Family, Children, Kids) is for kids. One with neither is not.
 Both lists are yours to change: on the setup page they are tick boxes (PG and TV-PG can be ticked too), with
 a field for ratings from another country's system, written exactly as your server shows them (such as
-`gb/U` on Plex). A title with a kids rating but no kids genre always waits on the decide page. A title with
+`gb/U` on Plex). A title with a kids rating but no kids genre always waits on the Review page. A title with
 a kids genre and another rating or none, mostly PG and unrated animation and family films, follows
 `RULES_MIDDLE`:
 
-- `ask` (default): they wait on the decide page until you choose. One in the main library stays out of kids
+- `ask` (default): they wait on the Review page until you choose. One in the main library stays out of kids
   meanwhile; one already in a Kids library stays there. Expect a long list the first time: put the ones you
   want in Kids, then **Leave all out of Kids** on the page answers the rest in one go.
 - `kids` or `not-kids`: those titles all go that way, and you correct the exceptions with your own labels.
@@ -417,15 +417,15 @@ make. A change to the ratings, the genres or the in-between choice reaches the t
 decided at the next run, the ones waiting on the page included. If you switch to a model later, titles the
 rules decided are judged again.
 
-## The decide page
+## The Review page
 
 Sorting by hand, every title is yours to place. With Curator, the page on port 8080 is the only part that
 needs you, and it says how little that is: how many titles the last run looked at, how many of them are for
-kids, and how many wait for you (7 of 508 in the picture at the top).
+kids, and how many wait for you (7 of 508 in the picture at the top). The count is on **Review** in the menu too.
 
-Two kinds of title wait: titles in a Kids library that Curator has doubts about (**Keep in Kids**, **Take
-out**), and titles Claude was unsure about (**For kids**, **Not for kids**, with its guess outlined). Each
-card has the rating, the genres, the reason and the library the title is in now, so most answers need no
+Two kinds of title wait: **Flagged in Kids**, titles in a Kids library that Curator judged not for kids
+(**Keep in Kids**, **Take out**), and **Undecided**, titles Claude was unsure about (**For kids**, **Not for
+kids**, with its guess outlined). Each card has the title's poster, the rating, the genres, the reason and the library the title is in now, so most answers need no
 looking up; a title's name links to its page on TMDb for the rest. A click labels the title on the server
 and moves it straight away (when `MOVES` is live).
 
@@ -433,13 +433,15 @@ and moves it straight away (when `MOVES` is live).
   that is guessed not for kids and sits in a main library. It asks you to confirm first. Nothing moves and
   nothing is written to your server: Curator stops asking about those titles, until one is judged again.
   **Ask me about them again** brings them back.
-- **What Curator sorted by itself this week** unfolds the calls it was sure of, each with its reason, so
-  you can check its work without reading the log. A title's name there opens **Labelled titles**, where a
+- **Sorted automatically this week** unfolds the calls Curator was sure of, each with its reason, so
+  you can check its work without reading the log. A title's name there opens **Library**, where a
   button overrules it.
-- Your last answers are listed at the bottom with an **Undo** button each, and **Find any title** at the top
+- Your last answers are listed at the bottom with an **Undo** button each, and **Find a title** at the top
   labels any title Curator has judged.
+- **Posters** come from your media server through Curator, which keeps a small copy of each in its data
+  folder; your browser never gets the server's key. A title without one shows its rating instead.
 
-<img src="docs/images/decide-phone.png" width="260" alt="The decide page on a phone: 7 of 508 titles are waiting, what the last run found, and the first two titles with their buttons side by side">
+<img src="docs/images/decide-phone.png" width="260" alt="The Review page on a phone: 7 titles need you, what the last run found, and the first flagged titles with their posters and buttons">
 
 With age groups on, a kids guess says which group it would go in, and the **Age groups** link at the top
 opens a second page behind the same login: the labels to allow each child's account, the titles where
@@ -450,8 +452,9 @@ expose it to the internet. The example Compose file binds it to `127.0.0.1`. To 
 at home, publish the port on your LAN address and set `PAGE_PASSWORD`; it then asks for a login (HTTP Basic,
 so put it behind HTTPS if anyone else is on the network). Without a password the page asks for a **page
 code** instead: Curator prints it to its log when the code page is opened (`docker compose logs curator`),
-and makes a new one each time it starts. Wrong codes and wrong logins are slowed down. `/health`, `/metrics` and the logo
-(`/favicon.ico`) stay open without a login because they show only counts or the logo and change nothing.
+and makes a new one each time it starts. Wrong codes and wrong logins are slowed down. `/health`, `/metrics`, the logo
+(`/favicon.ico`) and the page fonts (`/fonts/`) stay open without a login because they show only counts, the
+logo or open-licence font files and change nothing. Posters (`/poster/`) are behind the login.
 
 The page answers when you open it by IP address, as `localhost`, by a name without a dot (`nas`) or by a home
 name (`.local`, `.lan`, `.home`, `.home.arpa`, `.internal`). If you open it by another name, such as your own
@@ -482,7 +485,7 @@ are refused, which keeps a web page elsewhere from reaching Curator through your
 | `LLM_FALLBACK` | `off` | `claude`: when that model doesn't answer, Claude does (needs `ANTHROPIC_API_KEY`; within `MONTHLY_BUDGET_USD`) |
 | `RULES_KIDS_RATINGS`, `RULES_KIDS_GENRES`, `RULES_MIDDLE` | `G,TV-Y,TV-Y7,TV-Y7-FV,TV-G`; `Animation,Family,Children,Kids`; `ask` | `JUDGE=rules` |
 | `AUDIENCE` | empty | what Claude is told about the children, e.g. `ages 3 and 6` |
-| `POLICY_FILE` | `/config/policy.txt` | a rules file, for a Curator run without its pages. Rules saved on the **Your rules** page win over it; with neither, the built-in rules are used |
+| `POLICY_FILE` | `/config/policy.txt` | a rules file, for a Curator run without its pages. Rules saved on the **Family rules** page win over it; with neither, the built-in rules are used |
 | `MONTHLY_BUDGET_USD` | `1.00` | Claude spend per calendar month |
 | `MAX_CALLS_PER_RUN` | `600` | titles sent to Claude per night |
 | `CLAUDE_MODEL` | `claude-haiku-5-5` | another model also needs `PRICE_IN_PER_MTOK` and `PRICE_OUT_PER_MTOK` |
@@ -504,7 +507,7 @@ are refused, which keeps a web page elsewhere from reaching Curator through your
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `REPORT_TO`, `SMTP_FROM` | none (port 587) | weekly email; skipped unless host, user, password and `REPORT_TO` are set, and only sent with `MODE=live`. See [The weekly email](docs/features.md#the-weekly-email) |
 | `PAGE_PORT` | `8080` | the port the page listens on inside the container |
 | `PAGE_URL` | empty | the page's address, for the email link; the page also answers to its name |
-| `PAGE_HOSTS` | empty | other names the page answers to, comma-separated (see [The decide page](#the-decide-page)) |
+| `PAGE_HOSTS` | empty | other names the page answers to, comma-separated (see [The Review page](#the-review-page)) |
 | `PAGE_USER`, `PAGE_PASSWORD` | `curator`, empty | page login; without a password the page asks for a code from the log |
 | `PLEX_LANGUAGE` | `en-US` | language for Fix Match searches |
 | `CA_FILE` | empty | a certificate file (PEM) to trust as well as the public ones, for `https://` addresses whose certificate you made yourself; see [Troubleshooting](docs/troubleshooting.md#curator-doesnt-trust-its-certificate). The check is never turned off. Not used for the weekly email |
@@ -543,7 +546,7 @@ once a new version is out.
 - **Back up:** copy Curator's data folder. It holds your settings, every decision, your answers on the decide
   page and the month's spend. With the example Compose file it is the `data` folder beside `compose.yaml`;
   on Unraid, `/mnt/user/appdata/curator/data`; with the NAS guide's file, the `curator-data` volume
-  (`docker cp curator:/data ./curator-backup` copies it out). The rules you wrote on the **Your rules** page are
+  (`docker cp curator:/data ./curator-backup` copies it out). The rules you wrote on the **Family rules** page are
   in it too; a rules file of your own in the `config` folder is not, so keep that with it.
 - **Roll back:** put the version you had before in place of `latest` in the image line (for example
   `ghcr.io/plainthreatlabs/curator:1.0.0`, without a `v`; the versions are listed under **Packages** on the
@@ -561,7 +564,7 @@ once a new version is out.
 
 ## Commands
 
-All but the last are also buttons: open **Tools** at the top of Curator's page. It also shows the newest
+All but the last are also buttons: open **Tools** in the ☰ menu at the top right of Curator's page. It also shows the newest
 log lines and has a **Restart** button.
 
 <img src="docs/images/tools.png" width="560" alt="The Tools page: a button for each command, and the recent log">
@@ -598,4 +601,5 @@ small web page for Navidrome smart playlists.
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The page fonts, Figtree and Source Serif 4, are under the SIL Open Font
+Licence ([fonts/](fonts/)).

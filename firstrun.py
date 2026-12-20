@@ -7,12 +7,12 @@ key as you go, and offers the libraries and folders it found as choices. The ans
 settings.json in the data folder (readable only by Curator's user, see write()), and Curator restarts with them. Settings
 saved here take the place of the same environment variables.
 
-Once saved, the same pages are the Settings page that Curator links from its decide page (Flow, with
+Once saved, the same pages are the Settings page that Curator links from its Review page (Flow, with
 Wizard.reopen), so an answer can be changed later.
 
 The pages take keys and make Curator call the addresses you type, so the setup page only opens with the setup
 code that Curator prints to its log at start, and the Settings page with the page login (or, when no page
-password is set, a code from the log, which the decide page asks for too). Wrong codes are slowed down, and
+password is set, a code from the log, which the Review page asks for too). Wrong codes are slowed down, and
 requests sent to a name Curator doesn't expect are refused (host_ok). Plain forms, no script. Standard library only (plus pagekit for the look).
 """
 import hmac
@@ -115,7 +115,7 @@ GUIDES = {
     "claude": ("docs/setup-page.md", "5-who-decides"), "options": ("docs/setup-page.md", "6-options"),
     "advanced": ("docs/setup-page.md", "7-advanced"), "review": ("docs/setup-page.md", "8-check-and-save"),
     "layout": ("README.md", "folder-layout"), "judge": ("README.md", "who-decides"),
-    "password": ("README.md", "the-decide-page"), "notes": ("docs/features.md", "parent-tips"),
+    "password": ("README.md", "the-review-page"), "notes": ("docs/features.md", "parent-tips"),
     "ages": ("docs/age-groups.md", ""), "tautulli": ("docs/features.md", "most-watched-collections"),
     "MATCH_FIX": ("docs/features.md", "match-check"), "LOGO_CHECK": ("docs/features.md", "logo-check"),
     "AGE_LABELS": ("docs/age-groups.md", "turn-it-on"), "SWEEP_MINUTES": ("docs/features.md", "the-leak-sweep"),
@@ -175,13 +175,11 @@ def age_groups(text):
 DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
 
-# Curator's mark: a C sheltering a small dot. Served as the favicon and drawn beside every page title.
+# Curator's mark: a C sheltering a small dot. Served as the favicon and shown at the left of every page's top bar.
 LOGO = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#1c1c1a"/>'
         '<circle cx="32" cy="32" r="17" fill="none" stroke="#f7f5ef" stroke-width="7" stroke-linecap="round" '
         'stroke-dasharray="76 30.8" transform="rotate(52 32 32)"/><circle cx="35" cy="32" r="5.5" fill="#f2a93b"/></svg>')
-BRAND_CSS = ('h1::before{content:"";display:inline-block;width:1.3em;height:1.3em;margin-right:.42em;vertical-align:-.3em;'
-             'border-radius:22%;box-shadow:0 0 0 1px #4a5560;'   # a ring: the dark mark sits on the dark top panel
-             f'background:url("data:image/svg+xml,{urllib.parse.quote(LOGO)}") center/contain no-repeat}}')
+pk.APP.update(name="Curator", icon="data:image/svg+xml," + urllib.parse.quote(LOGO))
 ICON_HEADERS = {"Cache-Control": "public, max-age=86400"}
 
 
@@ -922,31 +920,31 @@ UNWRITABLE = ("Curator's data folder isn't writable by the user Curator runs as.
 # ---------------------------------------------------------------- the pages
 
 CSS = """
-form.s{background:#fff;border-radius:6px;padding:20px 22px;margin:0 0 20px}
+form.s{background:var(--surface);border-radius:14px;padding:20px 22px;margin:0 0 20px}
 .f{display:block;margin:0 0 16px}.f>span{display:block;font-weight:600;margin-bottom:4px}
-.f input[type=text],.f input[type=password],.f select{font:inherit;width:100%;padding:9px 11px;border:1px solid #cbd2d8;
-  border-radius:6px;background:#fff;color:inherit}
-.f small,.hint{display:block;color:#5a646e;font-size:13.5px;margin-top:4px;line-height:1.5}
+.f input[type=text],.f input[type=password],.f select{font:inherit;width:100%;padding:9px 11px;border:1px solid var(--line2);
+  border-radius:14px;background:var(--surface);color:inherit}
+.f small,.hint{display:block;color:var(--muted);font-size:13.5px;margin-top:4px;line-height:1.5}
 .pick{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 16px}
-.pick label{border:1px solid #cbd2d8;border-radius:6px;padding:9px 14px;cursor:pointer;background:#fff;font-weight:500}
+.pick label{border:1px solid var(--line2);border-radius:14px;padding:9px 14px;cursor:pointer;background:var(--surface);font-weight:500}
 .pick input{margin-right:6px}
 .f.t>span{display:inline;font-weight:500}.f.t input{margin-right:6px}
 .f input[type=text][list]{appearance:none}
-h3.g{font-size:15px;margin:22px 0 12px;padding-top:16px;border-top:1px solid #e3e7ea}
+h3.g{font-size:15px;margin:22px 0 12px;padding-top:16px;border-top:1px solid var(--line)}
 form.s>h3.g:first-child{margin-top:0;padding-top:0;border-top:0}ul.sum li .hint a.doc{font-size:inherit}
 .nav.steps{margin:0 0 8px;gap:2px}.nav.steps a,.nav.steps span{font-size:13.5px;padding:5px 10px}
-.nav.steps span{color:#5a646e}.plate .nav.steps span{color:#7d8893}.plate .nav.steps{margin:16px 0 0}
+.nav.steps span{color:var(--muted)}.plate .nav.steps span{color:var(--faint)}.plate .nav.steps{margin:16px 0 0}
 .hint.lead{margin:0 0 16px}ul.sum+.hint.lead{margin-top:14px}.hint+.go{margin-top:16px}
-.f>span .n{color:#5a646e;font-weight:400}form.s legend{font-size:inherit;margin:0 0 4px}
+.f>span .n{color:var(--muted);font-weight:400}form.s legend{font-size:inherit;margin:0 0 4px}
 .go{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:4px}
 .go button{padding:10px 18px;font-size:15px}
-ul.sum{list-style:none;padding:0;margin:0}ul.sum li{padding:8px 0;border-top:1px solid #e3e7ea;display:flex;justify-content:space-between;gap:12px;
+ul.sum{list-style:none;padding:0;margin:0}ul.sum li{padding:8px 0;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:12px;
   align-items:baseline}ul.sum li>div{min-width:0;overflow-wrap:anywhere}ul.sum a{font-size:14px;flex:none;color:inherit}
-ul.sum li:first-child{border-top:0}ul.sum span{color:#5a646e;display:block;font-size:13px}
-h3{font-size:15px;margin:26px 0 2px;padding-top:14px;border-top:1px solid #e3e7ea}
+ul.sum li:first-child{border-top:0}ul.sum span{color:var(--muted);display:block;font-size:13px}
+h3{font-size:15px;margin:26px 0 2px;padding-top:14px;border-top:1px solid var(--line)}
 .dg{text-align:right;font-size:13.5px;margin:-8px 0 8px}a.doc{color:inherit;white-space:nowrap}
 div.k{margin:0 0 6px}
-""" + BRAND_CSS
+"""
 # Step 1 has a hint for each server (class k k-<kind>). Once a server is ticked, the others' hints go; with
 # none ticked, or in a browser too old for :has(), all of them show, as they did before. No script needed.
 KIND_CSS = "".join(f"form.s:has(input[name=kind][value={k}]:checked) .k:not(.k-{k}){{display:none}}" for k in KINDS)
@@ -993,7 +991,7 @@ def pick(label, name, options, value, hint=""):
 
 
 def title(w):
-    return "Curator settings" if w.settings else "Set up Curator"
+    return "Settings" if w.settings else "Set up Curator"
 
 
 def plex_sign_in(w):
@@ -1363,7 +1361,7 @@ def render(w, step, error="", form=None):
 
 def code_page(settings=False, error="", page=False):
     """The page that asks for the code from the log: before the first setup, or (settings) before Curator's
-    pages when no page password is set. `page` is the decide page's own: after the code it goes back there."""
+    pages when no page password is set. `page` is the Review page's own: after the code it goes back there."""
     what, prefix = ("Page", "") if settings and page else ("Settings", "/settings") if settings else ("Setup", "/setup")
     why = ('<div class="hint lead">The page has no password, so a code from the log keeps it closed to anyone else '
            "on your network. Set a page password in Settings to get a login instead.</div>" if settings else "")
@@ -1372,7 +1370,7 @@ def code_page(settings=False, error="", page=False):
             + field(f"{what} code", "code", "", placeholder="xxxx-xxxx")
             + pk.setup_code_hint("Curator", "curator", "page" if settings else "setup")
             + '<div class="go"><button class="primary">Continue</button></div></form>')
-    return pk.page("Curator" if settings and page else "Curator settings" if settings else "Set up Curator", body,
+    return pk.page("Curator" if settings and page else "Settings" if settings else "Set up Curator", body,
                    sub=f"Enter the {what.lower()} code to {'go on' if settings else 'begin'}", css=CSS, width=680)
 
 
@@ -1396,10 +1394,10 @@ def done_page(settings=False, judge="claude", login=True, kept=False):
     if settings:
         body = (pk.banner("Saved. Curator is restarting with the new settings.", "ok")
                 + "<p>This page goes back to Curator's page in a few seconds.</p>" + code)
-        return pk.page("Curator settings", body, sub="Done", css=CSS, width=680, refresh=refresh)
+        return pk.page("Settings", body, sub="Done", css=CSS, width=680, refresh=refresh)
     body = (pk.banner("Saved. Curator is restarting in preview mode.", "ok")
             + code
-            + "<p>This page turns into the decide page in a few seconds. Next:</p><ol>"
+            + "<p>This page turns into the Review page in a few seconds. Next:</p><ol>"
               "<li>Run a preview now: open <b>Tools</b> at the top of Curator's page and press <b>Run now</b>.</li>"
               f"<li>Read the log on the Tools page: it lists what each title would get.{sent}</li>"
               "<li>When it looks right, go live under <b>Going live</b> on the Tools page, one step at a time.</li></ol>"

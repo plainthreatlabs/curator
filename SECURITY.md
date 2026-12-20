@@ -1,6 +1,6 @@
 # Security
 
-Curator holds a media server key (Plex, Jellyfin or Emby) and Radarr/Sonarr API keys, and its decide page can change your library.
+Curator holds a media server key (Plex, Jellyfin or Emby) and Radarr/Sonarr API keys, and its pages can change your library.
 
 ## Reporting a problem
 
@@ -10,7 +10,7 @@ Security tab, not in a public issue. You should get a reply within a week.
 ## Running it safely
 
 - Keep `.env` out of version control and readable only by you (`chmod 600`).
-- Do not expose the decide page to the internet. Bind it to localhost or your LAN and set `PAGE_PASSWORD`.
+- Do not expose Curator's pages to the internet. Bind it to localhost or your LAN and set `PAGE_PASSWORD`.
   Without a password the page asks for a code from Curator's log; it is never open.
 - Give Curator an Anthropic API key of its own, with a spend limit set in the Anthropic console.
 - Start with every switch on `preview` and read the log before going live.

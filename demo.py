@@ -6,18 +6,18 @@ Then open http://localhost:8080. Nothing is contacted: no media server, no Radar
 titles and addresses are invented, every test on the setup page passes, and clicks change only a temporary
 folder that is gone when the demo stops.
 
-    /         the decide page          /setup    the setup page, filled in
+    /         the Review page          /setup    the setup page, filled in
     /code     the setup-code page      /settings the Settings page
     /email    the weekly email         /tools    the Tools page
     /updates  the Updates page, with a made-up newer version (its banner starts dismissed)
     /ages     the Age groups page: one kids library split by age, what each child's account gets, and the
               titles whose age is not the one their rating gives
-    /find     the Labelled titles page: the titles labelled by hand; search for any title to label it
-    /rules    the Your rules page: the family's rules in a text box, a try on one title, what the rules caught
+    /find     the Library page: the titles labelled by hand; search for any title to label it
+    /rules    the Family rules page: the family's rules in a text box, a try on one title, what the rules caught
     /tips     the Parent tips page: every kids title's tip, one of them changed by the family
 
 The demo shows Claude deciding. With JUDGE=rules in the environment (docker run -e JUDGE=rules ...) it shows
-the free Simple rules instead: more titles wait on the decide page, and one button there settles them.
+the free Simple rules instead: more titles wait on the Review page, and one button there settles them.
 """
 import datetime as dt
 import json
@@ -160,6 +160,8 @@ def titles():
     if not RULES:      # the judge's ages for the kids titles it was sure of: two gentler than their rating, one rougher
         for i, age in ((0, 4), (2, 6), (4, 2), (6, 7), (8, 3), (10, 4), (11, 9)):
             out[f"demo-sure-{i}"]["min_age"] = age
+    for i, d in enumerate(out.values()):      # a made-up poster each (demo_poster below draws it)
+        d["thumb"] = f"/library/metadata/{9000 + i}/thumb"
     return out
 
 
@@ -181,7 +183,7 @@ AGES = {"demo-0": ("Captain Marmalade and the Sky Pirates", "Movies", 7, False),
         "demo-sure-11": ("Wren and the Winter Wolves", "Movies", 10, False)}
 write("ages.json", {k: {"label": f"age-{a}", "own": own, "rk": k, "title": t, "library": lib}
                     for k, (t, lib, a, own) in AGES.items()})
-# Titles labelled by hand: two on the decide page, and one in Plex that overrules the judge (the Find page lists them).
+# Titles labelled by hand: two on the Review page, and one in Plex that overrules the judge (the Find page lists them).
 write("overrides.json", {"demo-sure-0": {"label": "kids", "rk": "demo-sure-0"},
                          "demo-sure-1": {"label": "not-kids", "rk": "demo-sure-1"},
                          "demo-sure-7": {"label": "kids", "rk": "demo-sure-7"}})
@@ -193,7 +195,7 @@ write("answers.json", {
     "demo-sure-0": {"label": "kids", "title": "Pip and the Paper Boat (2020)", "when": "2026-01-10T19:42:00+00:00"},
     "demo-sure-1": {"label": "not-kids", "title": "Harbour Street (2018)", "when": "2026-01-10T19:41:00+00:00"}})
 if not RULES:
-    # The Your rules page: rules written on the page a day and a half ago, with a line about older films. The
+    # The Family rules page: rules written on the page a day and a half ago, with a line about older films. The
     # titles judged since then follow them, and one changed sides when it was judged again.
     with open(os.path.join(DATA, "policy.txt"), "w", encoding="utf-8") as f:
         f.write("A kids title is one made for children, or for the whole family to watch together.\n\n"
@@ -207,7 +209,7 @@ if not RULES:
     DECISIONS["demo-3"]["was"] = "kids"          # The Hollow at Bramble Hill: for kids by its G, until the rules changed
     write("decisions.json", DECISIONS)
     write("rules.json", {"saved": (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=36)).isoformat(timespec="seconds")})
-filled(DATA).save()          # settings.json, so the decide page has its Settings link
+filled(DATA).save()          # settings.json, so the Review page has its Settings link
 # Live with moves in preview: the titles here have been judged, and a move is only listed in the log.
 firstrun.write(DATA, {**firstrun.saved(DATA), "MODE": "live"})
 
@@ -231,6 +233,37 @@ def apply_now(key, d, label, found):
 
 curator.apply_now = apply_now
 
+# Posters: drawn here, one colour each, with the title on it; no server is asked.
+POSTER_COLOURS = [((43, 88, 118), (78, 67, 118)), ((97, 67, 133), (81, 99, 149)), ((19, 78, 94), (47, 122, 95)),
+                  ((58, 28, 113), (215, 109, 119)), ((31, 64, 55), (138, 154, 91)), ((65, 41, 90), (47, 7, 67)),
+                  ((15, 32, 39), (44, 83, 100)), ((90, 63, 55), (44, 119, 68))]
+
+
+def demo_poster(thumb):
+    import io
+    import textwrap
+    from PIL import Image, ImageDraw, ImageFont
+    titles = {d["thumb"]: d["title"] for d in DECISIONS.values()}
+    i = int(re.search(r"\d+", thumb).group()) - 9000
+    top, bottom = POSTER_COLOURS[i % len(POSTER_COLOURS)]
+    img = Image.new("RGB", (240, 360))
+    draw = ImageDraw.Draw(img)
+    for y in range(360):
+        t = y / 359
+        draw.line([(0, y), (240, y)], fill=tuple(round(a + (b - a) * t) for a, b in zip(top, bottom)))
+    font = ImageFont.load_default(size=30)
+    lines = textwrap.wrap(titles.get(thumb, ""), 12)[:4]
+    y = 340 - 36 * len(lines)
+    for line in lines:
+        draw.text((18, y), line, font=font, fill=(255, 255, 255))
+        y += 36
+    out = io.BytesIO()
+    img.save(out, "JPEG", quality=85)
+    return out.getvalue()
+
+
+curator.fetch_poster = demo_poster
+
 
 def set_age(key, group):
     """The Age groups page's Change button: the demo's list changes, no server is asked."""
@@ -245,7 +278,7 @@ curator.set_age = set_age
 
 
 def try_title(title):
-    """Try on the Your rules page: the demo asks no model, so it shows the answer the title already has."""
+    """Try on the Family rules page: the demo asks no model, so it shows the answer the title already has."""
     rows = [(k, None, {**d, "reason": d["reason"] + " (The demo asks no model: this is the answer the title "
                                                     "already had.)"}, True)
             for k, d in curator.load("decisions.json", {}).items() if d["title"].lower() == title.lower()]
@@ -266,7 +299,7 @@ curator.run_once = pretend("a run would start here")
 curator.fix_matches = pretend("the match check would run here")
 curator.sweep_kids_leaks = lambda: []
 curator._restart_soon = lambda why: (curator.log(f"demo: {why}; the demo does not restart"), curator._run_lock.release())
-# A made-up night, like the log below, and what it found for the tally on the decide page.
+# A made-up night, like the log below, and what it found for the tally on the Review page.
 write("status.json", {"last_success": 1768097800, "last_run_ok": 1,
                       "found": {"looked": 508, "kids": 214, "not_kids": 294, "unjudged": 0, "to_kids": 2, "to_main": 0,
                                 "stuck": 0}})
@@ -296,7 +329,7 @@ curator.UPDATES.state.update(releases=curator.UPDATES._read(RELEASES), checked=t
                              tried=time.time() - 3 * 3600, dismissed=NEXT, dismissed_at=time.time())
 
 SETUP = firstrun.Flow(lambda: filled(SETUP_DATA))
-SETUP.home = "/setup"        # the first setup normally lives at /, where the demo shows the decide page
+SETUP.home = "/setup"        # the first setup normally lives at /, where the demo shows the Review page
 
 
 def setup_wizard():
@@ -340,8 +373,8 @@ class Demo(curator.DecideHandler):
 def main():
     pk.start_server(PORT, Demo)
     print(f"Curator demo on port {PORT}: made-up titles, nothing is contacted, nothing is kept.\n"
-          "  /  the decide page   /setup  the setup page   /settings  Settings   /email  the weekly email   "
-          "/tools  the Tools page   /ages  Age groups   /find  Labelled titles   /rules  Your rules   /tips  Parent tips   "
+          "  /  the Review page   /setup  the setup page   /settings  Settings   /email  the weekly email   "
+          "/tools  the Tools page   /ages  Age groups   /find  Library   /rules  Family rules   /tips  Parent tips   "
           "/code  the setup-code page   /updates  the Updates page", flush=True)
     try:
         while True:

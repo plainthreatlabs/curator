@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir anthropic==2.14.0 pydantic==2.14.4 pillow==11.3.0
 # /data belongs to Curator's user, so a named volume mounted there is writable without a chown.
 RUN mkdir /data /config && chown 911:911 /data
 COPY pagekit.py updates.py curator.py mediaserver.py firstrun.py demo.py /app/
+COPY fonts/ /app/fonts/
 WORKDIR /app
 USER 911:911
 EXPOSE 8080

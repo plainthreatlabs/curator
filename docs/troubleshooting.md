@@ -119,7 +119,7 @@ Look in the log after a run:
   or the kids folder you gave on the Folders step.
 - `in Kids Movies but judged not for kids, so they stay and wait for you on the page` lists titles in a Kids
   folder that Curator doubts. It never takes one out by itself unless it has an adult rating: press **Keep in
-  Kids** or **Take out** for each on the decide page.
+  Kids** or **Take out** for each on the Review page.
 
 ### The run stopped early
 
@@ -144,12 +144,12 @@ The page fills in after a run with `MODE` on live. A child restricted to age lab
 
 ### I want to change an answer
 
-Use the **Settings** link at the top of Curator's page. To start over, delete `settings.json` from the data
+Use **Settings** in the ☰ menu at the top right of Curator's page. To start over, delete `settings.json` from the data
 folder and restart Curator.
 
 ### Curator's page asks for a code
 
-Without a page password, the decide page and Settings are protected by a page code. Curator prints it to its
+Without a page password, Curator's pages and Settings are protected by a page code. Curator prints it to its
 log when the code page is opened (the line starting `page code:`; open the page first, then read the log in
 the same place as [the setup code](#i-cant-find-the-setup-code)) and makes a new one each time it starts (the browser that saved the setup stays signed in through the restart
 right after). Setting a page password on the Options step replaces it with a login (user
@@ -159,7 +159,7 @@ right after). Setting a page password on the Options step replaces it with a log
 
 You opened the page by a name Curator doesn't expect, such as your own domain. Open it by the server's IP
 address, or set `PAGE_URL` (or `PAGE_HOSTS`) to the name you use and restart Curator. See
-[The decide page](../README.md#the-decide-page).
+[The Review page](../README.md#the-review-page).
 
 ### Kids titles show in both libraries (Plex)
 
@@ -173,7 +173,7 @@ server. See [A child's account](child-accounts.md).
 
 ### A title went to the wrong side
 
-Find it with **Find any title** on Curator's page and press **For kids** or **Not for kids**, or label it
+Find it with **Find a title** at the top of Curator's page and press **For kids** or **Not for kids**, or label it
 yourself on the media server (`kids` or `not-kids` on Plex; `curator-kids` or `curator-not-kids` tags on
 Jellyfin and Emby). A button on the page moves it at once (when moves are live); a label on the server is
 followed that night. Either way Curator learns from it for similar titles.

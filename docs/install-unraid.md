@@ -38,7 +38,7 @@ Saving restarts Curator in preview mode.
 
 ## 5. Try it
 
-Open **Tools** at the top of Curator's page and press **Run now**; the log shows on the same page.
+Open **Tools** in the ☰ menu at the top right of Curator's page and press **Run now**; the log shows on the same page.
 
 Or click Curator's icon, choose **Console** and run:
 
@@ -61,7 +61,7 @@ it. Your answers and decisions are kept.
 ## Where things are kept
 
 Curator's answers and decisions are in `/mnt/user/appdata/curator/data`, with the rules you write on its
-**Your rules** page (see [Your rules](../README.md#your-rules)). `/mnt/user/appdata/curator/config` is for
+**Family rules** page (see [Family rules](../README.md#family-rules)). `/mnt/user/appdata/curator/config` is for
 files of your own that Curator only reads: a rules file from before 1.8, or a certificate file.
 
 If the setup page says the data folder isn't writable, run this in the Unraid terminal and reload the page:

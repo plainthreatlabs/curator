@@ -64,7 +64,7 @@ Saving restarts Curator in preview mode.
 
 ## Try it
 
-Open **Tools** at the top of Curator's page and press **Run now**; the log shows on the same page.
+Open **Tools** in the ☰ menu at the top right of Curator's page and press **Run now**; the log shows on the same page.
 
 Or open a terminal (or **Console**, **Exec**) on the `curator` container from the same app and run:
 
@@ -88,6 +88,6 @@ decisions are in the data volume (its name ends in `curator-data`) and are kept.
 
 ## Your family's rules
 
-Curator starts with built-in rules. With Claude or a model, write your own on Curator's **Your rules**
+Curator starts with built-in rules. With Claude or a model, write your own on Curator's **Family rules**
 page: no file is needed, and a change needs no restart. See
 [Your family's rules](features.md#your-familys-rules).

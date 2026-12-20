@@ -6,7 +6,7 @@ read [Going live](going-live.md) for the preview switches.
 
 - [Changing a setting](#changing-a-setting)
 - [Your own labels](#your-own-labels)
-- [The decide page](#the-decide-page)
+- [The Review page](#the-review-page)
 - [Your family's rules](#your-familys-rules)
 - [Parent tips](#parent-tips)
 - [Age groups](#age-groups)
@@ -23,7 +23,7 @@ read [Going live](going-live.md) for the preview switches.
 Settings live in one of two places.
 
 **On the Settings page.** If you used the setup page, everything it asked is changed there: open Curator's
-page and open **Settings** at the top. Click **Change** beside an answer, change it, save. Curator restarts by
+page and open **Settings** in the ☰ menu at the top right. Click **Change** beside an answer, change it, save. Curator restarts by
 itself. What the page saved wins over the same setting anywhere else, so change those here and nowhere
 else.
 
@@ -66,8 +66,8 @@ the server, and with Claude or your own model your labelled titles become exampl
 
 **Your sorting is kept.** Curator never takes a title out of a Kids library by itself unless it has an adult
 rating (PG-13, R, TV-MA and so on), whether you put it there or Curator did. If it thinks one isn't for kids,
-the title stays and waits on [the decide page](#the-decide-page) under **In your Kids library, Curator has
-doubts**, with **Keep in Kids** (your `kids` label) and **Take out** (your `not-kids` label). Until you
+the title stays and waits on [the Review page](#the-review-page) under **Flagged in Kids**, with **Keep in Kids** (your `kids`
+label) and **Take out** (your `not-kids` label). Until you
 choose, a child's account that can see the Kids library still sees it. Curator takes its parent tip off, and
 with [age groups](age-groups.md) its own age label too, so an account limited to age labels doesn't see it.
 
@@ -76,9 +76,9 @@ with [age groups](age-groups.md) its own age label too, so an account limited to
 | Plex (a label) | `kids` | `not-kids` |
 | Jellyfin, Emby (a tag) | `curator-kids` | `curator-not-kids` |
 
-**How to label a title on Curator's page.** Type part of its name in **Find any title** at the top of the
-decide page and press **Find**. Each title has **For kids** and **Not for kids**, and **Clear my label** once
-it has yours. **Labelled titles** in the menu at the top lists every title you labelled. Only titles Curator
+**How to label a title on Curator's page.** Type part of its name in **Find a title** at the top of any
+page and press Enter. Each title has **For kids** and **Not for kids**, and **Clear my label** once
+it has yours. **Library** in the menu at the top lists every title you labelled. Only titles Curator
 has judged are listed, so in preview with Claude or a model the list stays empty until you go live (with
 Simple it fills in preview too).
 
@@ -94,34 +94,34 @@ library (when `MOVES` is live). To have it happen now, [run it once](#running-a-
 
 **To undo.** Remove your label, or press **Clear my label** on the Find page. Curator's own call (`ai-kids`
 or `ai-not-kids`) counts again, except that a title in a Kids library that Curator thinks isn't for kids stays
-there and waits for you on the decide page.
+there and waits for you on the Review page.
 
 `LABEL_KIDS` and `LABEL_NOT_KIDS` change the names. Don't edit the `ai-` labels: Curator writes those
 itself and overwrites them.
 
-## The decide page
+## The Review page
 
 **What it does.** It is the one place Curator asks for your time, and it shows how little: under the title,
-how many titles wait out of how many the last run looked at (*7 of 508 titles are waiting for your
-decision*), and below that how many are for kids, how many are not, and what the run moved or would move.
+how many titles wait out of how many the last run looked at (*7 titles need you. The rest of 508 are
+sorted.*), and below that how many are for kids, how many are not, and what the run moved or would move.
 
 Two kinds of title wait on the page:
 
-- **In your Kids library, Curator has doubts:** a title in a Kids library that Curator thinks isn't for kids.
+- **Flagged in Kids:** a title in a Kids library that Curator judged not for kids.
   It stays where it is until you press **Keep in Kids** or **Take out**.
-- **Claude wasn't sure** (or the model, or the rules): a title Curator couldn't call, with **For kids** and
+- **Undecided:** Claude (or the model, or the rules) couldn't call a title. It has **For kids** and
   **Not for kids**. The outlined button is the guess. An unsure title sits where the guess says while it
-  waits, so one guessed for kids may already be in a Kids library: the card says **Now in** and the library.
+  waits, so one guessed for kids may already be in a Kids library: the card says **In** and the library.
 
-Each card has what you need to answer: the rating, the genres, Curator's guess, the reason, and the parent
+Each card has what you need to answer: the poster, the rating, the genres, Curator's guess, the reason, and the parent
 tip if there is one. With [age groups](#age-groups) on, a kids guess also says which group it would go in.
 A title judged before version 1.7 shows its rating and genres after the next nightly run.
 
-**What Curator sorted by itself this week** unfolds at the bottom of the list: the titles it was sure of in
+**Sorted automatically this week** unfolds at the bottom of the list: the titles it was sure of in
 the last 7 days (the newest 50), each with its call and its reason. Read it when you want to check Curator's
 work. Disagree with one? Click its name, then label it yourself.
 
-**Find any title** at the top finds any other title to label it yourself; see
+**Find a title** at the top finds any other title to label it yourself; see
 [Your own labels](#your-own-labels).
 
 **Open it.** `http://localhost:8080` on the machine that runs Curator, or `http://<that machine's
@@ -137,7 +137,7 @@ Not sure about a title? Its name is a link to its page on TMDb (themoviedb.org),
 A title has the link once a nightly run has seen its TMDb id on your server; one without an id stays plain
 text.
 
-**To undo.** Your last 15 answers are listed under **Your recent decisions**, each with an **Undo** button.
+**To undo.** Your last 15 answers are listed under **Recent decisions**, each with an **Undo** button.
 Undo takes your label off and puts the title back where Curator's own guess says, except that a title in a
 Kids library is never taken out by Undo: it waits on the page again.
 
@@ -147,69 +147,70 @@ those. Then, when five or more unsure titles are left that are guessed not for k
 of Kids** above the list and confirm:
 
 - It covers only unsure titles guessed not for kids that the last run saw in a main library. A kids guess, a
-  title in a Kids library, and the doubts at the top of the page still get an answer each.
+  title in a Kids library, and the titles flagged in Kids still get an answer each.
 - Nothing moves and nothing is written to your server: those titles are already outside Kids. Curator stops
-  asking about them. They are not your labels, so they don't appear under **Labelled titles**.
+  asking about them. They are not your labels, so they don't appear on the **Library** page.
 - A title comes back to the page if it is judged again, because its rating or genres changed, or if it
   turns up in a Kids library.
 - **Ask me about them again**, below the list, brings them all back. To put just one in Kids, find it by
   name at the top.
 
-<img src="images/decide-simple.png" width="560" alt="The decide page with the Simple rules: 10 of 508 titles are waiting, and above the eight the rules weren't sure of is the button Leave all 8 out of Kids">
+<img src="images/decide-simple.png" width="560" alt="The Review page with the Simple rules: 10 of 508 titles are waiting, and above the eight the rules weren't sure of is the button Leave all 8 out of Kids">
 
 Changing the in-between choice, or the kids ratings and genres, also works on the titles already waiting:
 the rules go through them again at the next run.
 
-## Your family's rules
+## Family rules
 
-**What it does.** The **Your rules** page holds, in plain sentences, what counts as a kids title in your
+**What it does.** The **Family rules** page holds, in plain sentences, what counts as a kids title in your
 house. The text becomes part of the question put to Claude or your model with every title. It starts from
 a built-in rule: a kids title is one made for children, or for the whole family to watch together.
 
-<img src="images/rules.png" width="560" alt="The Your rules page: the family's rules in a text box with ready-made lines under it, a try on one title, 8 titles judged before the rules last changed, and the titles the rules judged against their rating">
+<img src="images/rules.png" width="560" alt="The Family rules page: the rules in a text box with ready-made lines under it, Test a title and Re-check older answers beside it, and the titles the rules judged against their rating">
 
 **Needs.** Claude or a model; a free AI service is enough. With Simple (`JUDGE=rules`) the page shows the
 ratings and genres that decide instead, and says how to switch.
 
-<img src="images/rules-simple.png" width="560" alt="The Your rules page with the Simple rules: the kids ratings, the kids genres and what happens to the titles in between, then what rules in your own words would add">
+<img src="images/rules-simple.png" width="560" alt="The Family rules page with the Simple rules: the kids ratings, the kids genres and what happens to the titles in between, then what rules in your own words would add">
 
 **Write them.**
 
-1. Open **Your rules** in the menu.
+1. Open **Family rules** in the menu.
 2. Change the text: say what is in, what is out, and name a few titles you count each way. The buttons
    under the box add a ready-made line (older films, scary villains, a death in the story, anime and more),
    which you then change to fit.
-3. Press **Save**. The rules are used from the next run on; nothing restarts.
+3. Press **Save rules**. The rules are used from the next run on; nothing restarts.
 
 The rules can be 4,000 characters long, because they are sent with every title. Also tell Curator how old
 the children are: **Children** on the **Who decides** step of the Settings page, or `AUDIENCE` (for example
 `ages 3 and 6`).
 
-**Try them on one title.** Once Curator is live, type a title or part of its name under the box and press
-**Try it**. Claude or your model judges that one title by your saved rules, and the page shows the answer
+**Test a title.** Once Curator is live, type a title or part of its name in **Test a title** beside the box
+and press **Test**. Claude or your model judges that one title by your saved rules, and the page shows the answer
 with its reason, beside the answer the title had before. This is the title's answer from then on: it is
-labelled, and moved if moves are on. A try costs one call. In preview nothing is sent, so there is no try
+labelled, and moved if moves are on. A test costs one call. In preview nothing is sent, so there is no test
 yet.
 
-**Titles already judged.** New rules apply to titles judged from then on. The page counts the titles that
-were judged before your rules last changed, and **Judge them again with these rules** has them looked at
-again in the next runs:
+**Re-check older answers.** New rules apply to titles judged from then on. The page counts the titles that
+were judged before your rules last changed, and **Re-check N titles** has them looked at again in the next
+runs:
 
 - The count and what it costs are shown before you press. With a free model it costs nothing.
 - It takes at most half of the nightly limit (`MAX_CALLS_PER_RUN`) and leaves the last tenth of the monthly
   budget alone, so new titles are always judged first. A big library takes a few nights.
 - Titles you labelled yourself are skipped: your label stands whatever the rules say.
-- A title in a Kids library that the new rules doubt stays there and waits for you on the decide page.
-- **Changed by your new rules** lists every title whose answer changed. **Stop** ends it; titles already
+- A title in a Kids library that the new rules judge not for kids stays there and waits for you on the
+  Review page.
+- **Changed by new rules** lists every title whose answer changed. **Stop** ends it; titles already
   judged again keep their new answer. Pressing the button after a later change starts the list afresh.
 
-**What your rules caught.** Two lists, with the reason for each title: the ones with a kids rating that
+**Where your rules beat the rating.** Two tabs, with the reason for each title: the ones with a kids rating that
 were kept out, and the ones without a kids rating that were let in. A Kids folder filled by rating, or a
 rating limit on the server, gets these wrong. The kids ratings are the ones in `RULES_KIDS_RATINGS`.
 Titles you labelled yourself aren't listed: where those are is your decision, not the rules'.
 
-**Check it worked.** After **Save** the log says `your rules page: rules saved`, and at the start it says
-`family rules: from the Your rules page`. If it says `built-in default`, no rules of your own are in use.
+**Check it worked.** After **Save rules** the log says `family rules page: rules saved`, and at the start it says
+`family rules: from the Family rules page`. If it says `built-in default`, no rules of your own are in use.
 With Simple there is no such line, because rules in words aren't used.
 
 **A rules file instead.** For a Curator managed from files: put a text file at `/config/policy.txt` (the
@@ -239,7 +240,7 @@ read before movie night. On each one:
   is **Remove my tip**.
 
 Your tip, or your choice of none, stays when the title is judged again or moved. The box at the top finds any
-kids title, with or without a tip, so you can write one for a title that had none. The decide page and the
+kids title, with or without a tip, so you can write one for a title that had none. The Review page and the
 weekly email show the same tip.
 
 <img src="images/tips.png" width="520" alt="The Parent tips page: kids titles with their tips, one of them written by the family, each with Change tip and No tip for this one">
@@ -370,7 +371,7 @@ page:
 | `SMTP_PASS` | its password. Many providers (Gmail among them) want an app password here, not your normal one |
 | `REPORT_TO` | where the email goes |
 | `SMTP_FROM` | optional: the sender shown, if it differs from `SMTP_USER` |
-| `PAGE_URL` | optional: the decide page's address as you open it, for the link in the email |
+| `PAGE_URL` | optional: the Review page's address as you open it, for the link in the email |
 
 All of the first five except the port are needed; with one missing, no email is sent. The day is **Weekly
 email on** on the **Advanced** step of the Settings page, shown there once these settings are in and Curator
@@ -392,7 +393,7 @@ folder.
 ## Running a command
 
 Several sections above say "run it now". The easy way is the **Tools** page: open Curator's page, open
-**Tools** at the top and press the button. One job runs at a time, and the page shows the log while
+**Tools** in the ☰ menu at the top right and press the button. One job runs at a time, and the page shows the log while
 it runs.
 
 <img src="images/tools.png" width="560" alt="The Tools page: a button for each command, and the recent log">
@@ -424,7 +425,7 @@ To type a command instead, where you type it depends on your install:
 | In place of `--once` | What it does |
 |---|---|
 | `--once` | the whole nightly run, now |
-| `--only "Title"` | judges one title again (the exact title), as **Try it** on the Your rules page does. With `MODE` on live it also writes that title's parent tip, even when parent tips are off |
+| `--only "Title"` | judges one title again (the exact title), as **Test** on the Family rules page does. With `MODE` on live it also writes that title's parent tip, even when parent tips are off |
 | `--matches` | the match check only |
 | `--logos` | the logo check only |
 | `--sweep` | the leak sweep only (Plex) |
@@ -443,10 +444,10 @@ The output of these commands prints in the terminal you typed them in. It is not
 Curator tells you when a new version is out. Once a day it asks GitHub for its list of releases; nothing
 about your setup or your library is sent. When there is a newer version:
 
-- a banner under the links at the top of each page says so, with a link to the **Updates** page (not on
+- a banner at the top of each page says so, with a link to the **Updates** page (not on
   Settings, where **Dismiss** would lose what you typed). **Dismiss** hides it for a week; a version newer still
   brings it back at once.
-- the **Updates** page (open **Updates** at the top) shows each newer version's release notes and the steps to
+- the **Updates** page (open **Updates** in the ☰ menu at the top right) shows each newer version's release notes and the steps to
   update for each kind of install.
 
 <img src="images/updates.png" width="560" alt="The Updates page: a newer version is available, with its release notes, a Check now button and the steps to update for Docker Compose, Unraid and a NAS">

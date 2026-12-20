@@ -28,7 +28,7 @@ Things to know before you start:
   and, with Simple, every title the rules decide. With `MATCH_FIX` on live, wrong matches are fixed even while `MODE`
   is on preview. Both are on preview unless you set them.
 - **Three things have no preview**, because they are your own action or a repair:
-  - A button on the decide page labels the title at once (and moves it, when `MOVES` is live).
+  - A button on the Review page labels the title at once (and moves it, when `MOVES` is live).
   - A group you choose on the Age groups page is labelled at once.
   - On Plex, the leak sweep asks Plex to rescan the main library when a kids title shows up in it twice.
     Set **Minutes between leak sweeps** to 0 on the **Advanced** step of Settings to turn it off (`SWEEP_MINUTES=0` without
@@ -45,7 +45,7 @@ Things to know before you start:
    `data` folder beside `compose.yaml`; on a NAS install, run `cat /data/preview.jsonl` in the container's
    console).
 2. **Turn on `MODE`.** Curator judges and labels every title. Nothing moves yet. Give it a few days: look at
-   the labels on your server and settle the unsure titles on the decide page.
+   the labels on your server and settle the unsure titles on the Review page.
 3. **Turn on `MOVES`** when the `would move to` lines in the log look right. Titles already in a Kids folder
    that Curator doubts are listed as `stay and wait for you on the page`: they won't move.
 4. **Match check and logo check**, when their lists look right. These two are on the **Advanced** step of
@@ -56,7 +56,7 @@ Things to know before you start:
 
 ## Where MODE and MOVES are
 
-**If you used the setup page:** open Curator's page, open **Tools** at the top and look under
+**If you used the setup page:** open Curator's page, open **Tools** in the ☰ menu at the top right and look under
 **Going live**. Pick **Preview**, **Live** (`MODE`) or **Live with moves** (`MODE` and `MOVES`) and press
 **Change**. The page asks once more before anything goes live, then Curator restarts with the new choice.
 Going back to Preview works the same way. What you pick there wins over `MODE` and `MOVES` set anywhere
@@ -104,13 +104,13 @@ The last line of the run says how many titles were sent and what has been spent 
 Then open Curator's page. The line under the title says how many titles wait for you out of how many the
 run looked at. Titles it was unsure about wait there with two buttons each, and so do titles already in a
 Kids library that it thinks aren't for kids: it leaves those where they are until you choose. If the list
-is long, as with the Simple rules, see [A long list](features.md#the-decide-page).
+is long, as with the Simple rules, see [A long list](features.md#the-review-page).
 
-<img src="images/decide.png" width="560" alt="The decide page: 7 of 508 titles wait. Two in the Kids library it has doubts about, then five it wasn't sure of, each with its rating, genres and the reason">
+<img src="images/decide.png" width="560" alt="The Review page: 7 titles need you. Two flagged in the Kids library, then five undecided ones, each with its poster, rating, genres and the reason">
 
 If you set up the [weekly email](features.md#the-weekly-email), it tells you when something is waiting:
 
-<img src="images/email.png" width="560" alt="The weekly email: titles to decide, judged and moved">
+<img src="images/email.png" width="560" alt="The weekly email: titles to review, judged and moved">
 
 ## Changing your mind
 
@@ -118,7 +118,7 @@ If you set up the [weekly email](features.md#the-weekly-email), it tells you whe
   `compose.yaml`, `.env` or the Unraid template no longer counts once the Tools page has been used.
   Otherwise put the `#` back (or choose `preview` on Unraid) and apply it. Curator stops changing things.
   Labels already written and titles already moved stay as they are.
-- To overrule Curator on one title, find it with **Find any title** on Curator's page, or label it yourself on
+- To overrule Curator on one title, find it with **Find a title** at the top of Curator's page, or label it yourself on
   the media server; see [Your own labels](features.md#your-own-labels). Your label always wins.
 
 Next: [Using each feature](features.md).

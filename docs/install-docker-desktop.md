@@ -91,7 +91,7 @@ When you press **Save**, Curator restarts in preview mode.
 
 ## 6. Try it
 
-Open **Tools** at the top of Curator's page and press **Run now**; the log shows on the same page.
+Open **Tools** in the ☰ menu at the top right of Curator's page and press **Run now**; the log shows on the same page.
 Or from the terminal, where the run's output prints:
 
 ```
@@ -105,7 +105,7 @@ When that looks right, go on to [Going live](going-live.md), then [Using each fe
 
 ## Your family's rules
 
-Curator starts with built-in rules. With Claude or a model, write your own on Curator's **Your rules**
+Curator starts with built-in rules. With Claude or a model, write your own on Curator's **Family rules**
 page: no file is needed, and a change needs no restart. See
 [Your family's rules](features.md#your-familys-rules).
 
