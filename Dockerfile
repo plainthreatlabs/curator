@@ -3,7 +3,7 @@ LABEL org.opencontainers.image.title="Curator" \
       org.opencontainers.image.description="Keeps a separate Kids library on Plex, Jellyfin or Emby" \
       org.opencontainers.image.source="https://github.com/plainthreatlabs/curator" \
       org.opencontainers.image.licenses="MIT"
-RUN pip install --no-cache-dir anthropic==2.14.0 pydantic==2.14.4 pillow==11.3.0 tzdata==2026.6
+RUN pip install --no-cache-dir anthropic==2.14.0 pydantic==2.14.4 pillow==13.0.0 tzdata==2026.6
 # /data belongs to Curator's user, so a named volume mounted there is writable without a chown.
 RUN mkdir /data /config && chown 911:911 /data
 COPY pagekit.py updates.py curator.py mediaserver.py firstrun.py demo.py /app/

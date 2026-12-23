@@ -3,6 +3,18 @@
 What changed in each version of Curator. The release page on GitHub is made from the section for its tag
 (`.github/workflows/release.yml`), so a new version gets its section here before the tag is pushed.
 
+## 1.12.1
+
+A security update. Upgrading is recommended; nothing needs to be done by hand, and your settings are kept.
+
+**Security**
+- Pillow, the library Curator opens pictures with, moves from 11.3.0 to 13.0.0. The old version has known security
+  holes, some of them critical, that a specially made picture could use. Curator opens title logos from your media
+  server and from the picture sites it lists when the logo check is on, so a bad picture could have reached it.
+  One hole of medium severity, in a part Curator doesn't use, has no fix yet.
+
+Nothing else changed.
+
 ## 1.12.0
 
 The match check shows what it found on the Review page, with a button to fix each wrong match. Upgrading is
